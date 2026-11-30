@@ -19,7 +19,6 @@ class Course extends Model
      * @var list<string>
      */
     protected $fillable = [
-        'department_id',
         'code',
         'name',
         'credit_hours',

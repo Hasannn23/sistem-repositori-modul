@@ -14,7 +14,7 @@ class EnsureUserIsDosen
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (! Auth::check() || ! in_array(Auth::user()->role, ['dosen', 'super_admin'])) {
+        if (! Auth::check() || Auth::user()->role !== 'dosen') {
             abort(403, 'Akses terbatas untuk Dosen.');
         }
 

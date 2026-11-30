@@ -2,84 +2,88 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\CourseClass;
 use App\Models\Module;
+use App\Models\Sayembara;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class KajurModuleController extends Controller
 {
     /**
+     * Strictly authorize Kajur with assigned department (fail-closed: SEC-01 & FLOW-01).
+     */
+    protected function authorizeKajur(): User
+    {
+        $user = Auth::user();
+        if (! $user || $user->role !== 'kajur') {
+            abort(403, 'Akses terbatas untuk Kepala Jurusan.');
+        }
+
+        if (! $user->department_id) {
+            abort(403, 'Akun Kepala Jurusan Anda belum terhubung dengan Program Studi.');
+        }
+
+        return $user;
+    }
+
+    /**
+     * Fail-closed department boundary check for a specific module (FLOW-01).
+     */
+    protected function authorizeKajurForModule(Module $module): User
+    {
+        $user = $this->authorizeKajur();
+
+        $moduleDepartmentId = $module->course?->department_id
+            ?? $module->sayembara?->department_id
+            ?? $module->courseClass?->course?->department_id
+            ?? $module->courseClass?->dosen?->department_id
+            ?? $module->author?->department_id;
+
+        if (! $moduleDepartmentId || $moduleDepartmentId !== $user->department_id) {
+            abort(403, 'Anda tidak memiliki hak akses untuk meninjau atau memproses modul jurusan lain.');
+        }
+
+        return $user;
+    }
+
+    /**
      * Display a listing of modules waiting for review or approved in Kajur's department.
      */
     public function index(Request $request): View
     {
-        $user = Auth::user();
-        if (!in_array($user->role, ['kajur', 'super_admin'])) {
-            abort(403, 'Akses terbatas untuk Kepala Jurusan.');
-        }
-
+        $user = $this->authorizeKajur();
+        Sayembara::closeExpired();
         $departmentId = $user->department_id;
-        $tab = $request->query('tab', 'waiting'); // 'waiting' or 'approved'
+        $tab = $request->query('tab', 'waiting');
         $search = $request->query('search');
 
-        // Counts for tab badges
-        $waitingCountQuery = Module::where('status', 'waiting_review');
-        $approvedCountQuery = Module::where('status', 'approved');
+        $departmentScope = function ($q) use ($departmentId) {
+            $q->whereHas('courseClass.dosen', fn ($dq) => $dq->where('department_id', $departmentId))
+                ->orWhereHas('course', fn ($cq) => $cq->where('department_id', $departmentId))
+                ->orWhereHas('sayembara', fn ($sq) => $sq->where('department_id', $departmentId))
+                ->orWhereHas('author', fn ($aq) => $aq->where('department_id', $departmentId));
+        };
 
-        if ($departmentId && $user->role === 'kajur') {
-            $waitingCountQuery->where(function ($q) use ($departmentId) {
-                $q->whereHas('courseClass.dosen', fn ($dq) => $dq->where('department_id', $departmentId))
-                    ->orWhereHas('course', fn ($cq) => $cq->where('department_id', $departmentId))
-                    ->orWhereHas('sayembara', fn ($sq) => $sq->where('department_id', $departmentId))
-                    ->orWhereHas('author', fn ($aq) => $aq->where('department_id', $departmentId));
-            });
-            $approvedCountQuery->where(function ($q) use ($departmentId) {
-                $q->whereHas('courseClass.dosen', fn ($dq) => $dq->where('department_id', $departmentId))
-                    ->orWhereHas('course', fn ($cq) => $cq->where('department_id', $departmentId))
-                    ->orWhereHas('sayembara', fn ($sq) => $sq->where('department_id', $departmentId))
-                    ->orWhereHas('author', fn ($aq) => $aq->where('department_id', $departmentId));
-            });
-        }
+        $waitingCount = Module::where('status', 'waiting_review')->where($departmentScope)->count();
+        $approvedCount = Module::where('status', 'approved')->where($departmentScope)->count();
 
-        $waitingCount = $waitingCountQuery->count();
-        $approvedCount = $approvedCountQuery->count();
-
-        // Query active tab
         $status = ($tab === 'approved') ? 'approved' : 'waiting_review';
         $query = Module::where('status', $status)
+            ->where($departmentScope)
             ->with(['author.department', 'course.department', 'courseClass.dosen.department', 'sayembara.course']);
-
-        if ($departmentId && $user->role === 'kajur') {
-            $query->where(function ($q) use ($departmentId) {
-                $q->whereHas('courseClass.dosen', fn ($dq) => $dq->where('department_id', $departmentId))
-                    ->orWhereHas('course', fn ($cq) => $cq->where('department_id', $departmentId))
-                    ->orWhereHas('sayembara', fn ($sq) => $sq->where('department_id', $departmentId))
-                    ->orWhereHas('author', fn ($aq) => $aq->where('department_id', $departmentId));
-            });
-        }
 
         if ($search) {
             $query->where(function ($q) use ($search) {
                 $q->where('title', 'like', "%{$search}%")
-                    ->orWhereHas('courseClass', function ($cq) use ($search) {
-                        $cq->where('name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('courseClass.dosen', function ($dq) use ($search) {
-                        $dq->where('name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('author', function ($aq) use ($search) {
-                        $aq->where('name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('course', function ($cq) use ($search) {
-                        $cq->where('name', 'like', "%{$search}%")
-                          ->orWhere('code', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('sayembara', function ($sq) use ($search) {
-                        $sq->where('title', 'like', "%{$search}%");
-                    });
+                    ->orWhereHas('courseClass', fn ($cq) => $cq->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('courseClass.dosen', fn ($dq) => $dq->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('author', fn ($aq) => $aq->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('course', fn ($cq) => $cq->where('name', 'like', "%{$search}%")->orWhere('code', 'like', "%{$search}%"))
+                    ->orWhereHas('sayembara', fn ($sq) => $sq->where('title', 'like', "%{$search}%"));
             });
         }
 
@@ -93,19 +97,9 @@ class KajurModuleController extends Controller
      */
     public function review(Module $module): View
     {
-        $user = Auth::user();
-        if (!in_array($user->role, ['kajur', 'super_admin'])) {
-            abort(403, 'Akses terbatas untuk Kepala Jurusan.');
-        }
+        $this->authorizeKajurForModule($module);
 
-        // Check department boundary if user has a department assigned
-        $moduleDepartmentId = $module->courseClass?->dosen?->department_id
-            ?? $module->course?->department_id
-            ?? $module->sayembara?->department_id
-            ?? $module->author?->department_id;
-        if ($user->role === 'kajur' && $user->department_id && $moduleDepartmentId && $moduleDepartmentId !== $user->department_id) {
-            abort(403, 'Anda tidak memiliki hak akses untuk mereview modul jurusan lain.');
-        }
+        $module->sayembara?->syncExpirationStatus();
 
         $module->load([
             'author.department',
@@ -119,33 +113,35 @@ class KajurModuleController extends Controller
     }
 
     /**
-     * Approve the module, mark as master module, and close associated sayembara.
+     * Approve the module, lock permanently as master module, and close associated sayembara (FLOW-02).
      */
     public function approve(Module $module): RedirectResponse
     {
-        $user = Auth::user();
-        if (!in_array($user->role, ['kajur', 'super_admin'])) {
-            abort(403, 'Akses terbatas untuk Kepala Jurusan.');
+        $user = $this->authorizeKajurForModule($module);
+
+        if ($module->status === 'approved' || $module->is_master) {
+            return redirect()->back()->with('info', 'Modul ini sudah berstatus Master Modul Resmi.');
         }
 
-        // Check department boundary if user has a department assigned
-        $moduleDepartmentId = $module->courseClass?->dosen?->department_id
-            ?? $module->course?->department_id
-            ?? $module->sayembara?->department_id
-            ?? $module->author?->department_id;
-        if ($user->role === 'kajur' && $user->department_id && $moduleDepartmentId && $moduleDepartmentId !== $user->department_id) {
-            abort(403, 'Anda tidak memiliki hak akses untuk menyetujui modul jurusan lain.');
+        if ($module->status !== 'waiting_review') {
+            return redirect()->back()->with('error', 'Hanya modul yang berstatus Menunggu Review yang dapat disetujui.');
         }
 
-        if ($module->sayembara && $module->sayembara->status === 'closed' && ! $module->is_master) {
-            return redirect()->back()->with('error', 'Sayembara untuk modul ini sudah ditutup dan pemenang Master Modul telah ditetapkan.');
+        if ($module->sayembara) {
+            $module->sayembara->syncExpirationStatus();
+
+            if (! $module->sayembara->canApproveMaster()) {
+                $msg = $module->sayembara->hasMasterModule()
+                    ? 'Sayembara untuk modul ini sudah ditutup dan pemenang Master Modul telah ditetapkan.'
+                    : 'Sayembara untuk modul ini telah ditutup sehingga penetapan Master Modul tidak lagi diizinkan.';
+
+                return redirect()->back()->with('error', $msg);
+            }
         }
 
-        // Course determination
         $courseId = $module->course_id ?? $module->sayembara?->course_id ?? $module->courseClass?->course_id;
 
         if ($courseId) {
-            // Reset any existing master module for this course
             Module::where('course_id', $courseId)
                 ->where('id', '!=', $module->id)
                 ->where('is_master', true)
@@ -154,55 +150,19 @@ class KajurModuleController extends Controller
 
         $module->status = 'approved';
         $module->is_master = true;
-        $module->is_locked = false;
+        $module->is_locked = true;
         $module->kajur_notes = null;
         $module->revision_note = null;
         $module->kajur_id = $user->id;
-        if ($courseId && !$module->course_id) {
+        if ($courseId && ! $module->course_id) {
             $module->course_id = $courseId;
         }
         $module->save();
 
-        // 3. Tutup sayembara terkait jika modul terikat sayembara
+        // Close associated sayembara; CourseClasses inherit the single Master Module via Course::masterModule
         if ($module->sayembara) {
-            $module->sayembara->update([
-                'status' => 'closed',
-            ]);
-        }
-
-        // 4. Propagasi modul master ke seluruh kelas dari mata kuliah terkait
-        if ($courseId) {
-            $classes = CourseClass::where('course_id', $courseId)->get();
-            foreach ($classes as $class) {
-                $alreadyHas = Module::where('course_class_id', $class->id)
-                    ->where(function ($q) use ($module) {
-                        $q->where('id', $module->id)
-                            ->orWhere('title', $module->title);
-                    })
-                    ->exists();
-
-                if (! $alreadyHas) {
-                    $clonedModule = $module->replicate(['course_class_id']);
-                    $clonedModule->course_class_id = $class->id;
-                    $clonedModule->is_master = true;
-                    $clonedModule->status = 'approved';
-                    $clonedModule->is_locked = false;
-                    $clonedModule->save();
-
-                    // Duplikasi pertemuan dan materi jika ada
-                    foreach ($module->meetings as $meeting) {
-                        $clonedMeeting = $meeting->replicate(['module_id']);
-                        $clonedMeeting->module_id = $clonedModule->id;
-                        $clonedMeeting->save();
-
-                        foreach ($meeting->items as $item) {
-                            $clonedItem = $item->replicate(['module_meeting_id']);
-                            $clonedItem->module_meeting_id = $clonedMeeting->id;
-                            $clonedItem->save();
-                        }
-                    }
-                }
-            }
+            $module->sayembara->status = 'closed';
+            $module->sayembara->save();
         }
 
         return redirect()->route('kajur.modules.index')
@@ -210,44 +170,40 @@ class KajurModuleController extends Controller
     }
 
     /**
-     * Reject the module with revision notes.
+     * Reject the module with revision notes (FLOW-02: never allow rejecting an approved/master module).
      */
     public function reject(Request $request, Module $module): RedirectResponse
     {
-        $user = Auth::user();
-        if (!in_array($user->role, ['kajur', 'super_admin'])) {
-            abort(403, 'Akses terbatas untuk Kepala Jurusan.');
+        $user = $this->authorizeKajurForModule($module);
+
+        if ($module->status === 'approved' || $module->is_master) {
+            abort(403, 'Master modul yang sudah disahkan tidak dapat ditolak atau dikembalikan ke status revisi.');
         }
 
-        // Check department boundary if user has a department assigned
-        $moduleDepartmentId = $module->courseClass?->dosen?->department_id
-            ?? $module->course?->department_id
-            ?? $module->sayembara?->department_id
-            ?? $module->author?->department_id;
-        if ($user->role === 'kajur' && $user->department_id && $moduleDepartmentId && $moduleDepartmentId !== $user->department_id) {
-            abort(403, 'Anda tidak memiliki hak akses untuk merevisi modul jurusan lain.');
+        if ($module->status !== 'waiting_review') {
+            return redirect()->back()->with('error', 'Hanya modul yang berstatus Menunggu Review yang dapat dikembalikan untuk revisi.');
         }
 
         $note = $request->input('revision_note') ?? $request->input('kajur_notes');
 
         if (empty(trim((string) $note))) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'revision_note' => 'Catatan revisi wajib diisi agar dosen dapat memperbaiki modul.',
-                'kajur_notes' => 'Catatan revisi wajib diisi agar dosen dapat memperbaiki modul.',
+                'kajur_notes'   => 'Catatan revisi wajib diisi agar dosen dapat memperbaiki modul.',
             ]);
         }
 
         if (mb_strlen((string) $note) > 2000) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'revision_note' => 'Catatan revisi maksimal 2000 karakter.',
-                'kajur_notes' => 'Catatan revisi maksimal 2000 karakter.',
+                'kajur_notes'   => 'Catatan revisi maksimal 2000 karakter.',
             ]);
         }
 
         $module->status = 'revision';
         $module->is_locked = false;
-        $module->revision_note = $note;
-        $module->kajur_notes = $note;
+        $module->revision_note = trim((string) $note);
+        $module->kajur_notes = trim((string) $note);
         $module->kajur_id = $user->id;
         $module->save();
 
@@ -255,4 +211,3 @@ class KajurModuleController extends Controller
             ->with('success', "Modul \"{$module->title}\" berhasil dikembalikan dengan catatan revisi.");
     }
 }
-

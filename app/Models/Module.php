@@ -26,12 +26,8 @@ class Module extends Model
         'description',
         'storage_type',
         'file_path',
-        'is_locked',
-        'is_master',
-        'status',
         'kajur_notes',
         'revision_note',
-        'kajur_id',
     ];
 
     /**

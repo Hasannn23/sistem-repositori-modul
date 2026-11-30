@@ -25,14 +25,12 @@ class Sayembara extends Model
      * @var list<string>
      */
     protected $fillable = [
-        'department_id',
         'course_id',
         'title',
         'description',
         'brochure_path',
         'start_date',
         'end_date',
-        'status',
     ];
 
     /**
@@ -76,6 +74,69 @@ class Sayembara extends Model
     public function modules(): HasMany
     {
         return $this->hasMany(Module::class, 'sayembara_id');
+    }
+
+    /**
+     * Automatically close all open sayembaras whose end_date has passed (Asia/Jakarta date).
+     */
+    public static function closeExpired(): int
+    {
+        return static::query()
+            ->where('status', 'open')
+            ->whereNotNull('end_date')
+            ->whereDate('end_date', '<', now()->toDateString())
+            ->update([
+                'status' => 'closed',
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
+     * Determine whether this sayembara's deadline date has passed.
+     */
+    public function isExpired(): bool
+    {
+        return $this->end_date !== null
+            && $this->end_date->toDateString() < now()->toDateString();
+    }
+
+    /**
+     * Persist status as closed immediately if this sayembara is still open past its end_date.
+     */
+    public function syncExpirationStatus(): bool
+    {
+        if ($this->status === 'open' && $this->isExpired()) {
+            $this->status = 'closed';
+            $this->save();
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine whether a Master Modul winner has already been selected for this sayembara.
+     */
+    public function hasMasterModule(): bool
+    {
+        if ($this->relationLoaded('modules')) {
+            return $this->modules->contains(fn (Module $m) => (bool) $m->is_master);
+        }
+
+        return $this->modules()->where('is_master', true)->exists();
+    }
+
+    /**
+     * Kajur may approve a submitted module while open, or after deadline auto-close if no winner is set yet.
+     */
+    public function canApproveMaster(): bool
+    {
+        if ($this->hasMasterModule()) {
+            return false;
+        }
+
+        return $this->status === 'open' || $this->isExpired();
     }
 
     /**

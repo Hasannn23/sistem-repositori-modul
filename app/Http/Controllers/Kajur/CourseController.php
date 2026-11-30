@@ -22,11 +22,11 @@ class CourseController extends Controller
     {
         $user = Auth::user();
 
-        if (!in_array($user->role, ['kajur', 'super_admin'])) {
+        if (! $user || $user->role !== 'kajur') {
             abort(403, 'Akses terbatas untuk Kepala Jurusan.');
         }
 
-        if ($user->role === 'kajur' && !$user->department_id) {
+        if (! $user->department_id) {
             abort(403, 'Akun Kepala Jurusan Anda belum terhubung dengan Jurusan manapun.');
         }
 
@@ -90,11 +90,6 @@ class CourseController extends Controller
     {
         $user = $this->authorizeKajur();
 
-        $departmentId = $user->department_id;
-        if ($user->role === 'super_admin' && $request->filled('department_id')) {
-            $departmentId = $request->input('department_id');
-        }
-
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:50', 'unique:courses,code'],
             'name' => ['required', 'string', 'max:255'],
@@ -112,13 +107,15 @@ class CourseController extends Controller
             'credit_hours.max' => 'Bobot SKS maksimal 12.',
         ]);
 
-        $course = Course::create([
-            'department_id' => $departmentId,
+        // FLOW-01 & SEC-02: department_id always forced from authenticated Kajur
+        $course = new Course([
             'code' => strtoupper(trim($validated['code'])),
             'name' => trim($validated['name']),
             'credit_hours' => (int) $validated['credit_hours'],
-            'description' => $validated['description'] ? trim($validated['description']) : null,
+            'description' => isset($validated['description']) && $validated['description'] !== '' ? trim($validated['description']) : null,
         ]);
+        $course->department_id = $user->department_id;
+        $course->save();
 
         return redirect()
             ->route('kajur.courses.index')

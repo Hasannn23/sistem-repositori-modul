@@ -3,16 +3,92 @@
 namespace App\Http\Controllers;
 
 use App\Models\CourseClass;
+use App\Models\Department;
 use App\Models\Module;
+use App\Models\ModuleItem;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ModuleController extends Controller
 {
+    /**
+     * FLOW-02: Permanently block any mutation on approved / master modules.
+     */
+    protected function ensureNotLockedMaster(Module $module): void
+    {
+        if ($module->status === 'approved' || $module->is_master) {
+            abort(403, 'Master modul yang sudah disahkan tidak dapat diubah, dihapus, atau diajukan ulang.');
+        }
+    }
+
+    /**
+     * SEC-01: Verify that the user owns the module (either as author or class lecturer).
+     */
+    protected function isModuleOwner(Module $module, ?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        $isAuthor = $module->author_id !== null && $module->author_id === $user->id;
+        $isClassDosen = $module->courseClass !== null && $module->courseClass->dosen_id === $user->id;
+
+        return $isAuthor || $isClassDosen;
+    }
+
+    /**
+     * FLOW-01: Resolve the owning department ID of a module.
+     */
+    protected function resolveModuleDepartmentId(Module $module): ?int
+    {
+        return $module->course?->department_id
+            ?? $module->sayembara?->department_id
+            ?? $module->courseClass?->course?->department_id
+            ?? $module->courseClass?->dosen?->department_id
+            ?? $module->author?->department_id;
+    }
+
+    /**
+     * SEC-01 & FLOW-01: Check whether the authenticated user may view/read this module.
+     * Students MUST be enrolled in a matching class via referral code before reading any approved module.
+     */
+    protected function authorizeReadAccess(Module $module, ?User $user): void
+    {
+        if (! $user) {
+            abort(403, 'Anda harus masuk untuk mengakses modul ini.');
+        }
+
+        if ($user->role === 'mahasiswa') {
+            if ($user->isEnrolledForModule($module)) {
+                return;
+            }
+
+            abort(403, 'Anda harus bergabung ke ruang kelas menggunakan kode kelas dari dosen pengampu sebelum mengakses modul ini.');
+        }
+
+        if ($module->status === 'approved') {
+            return;
+        }
+
+        if ($this->isModuleOwner($module, $user)) {
+            return;
+        }
+
+        if ($user->role === 'kajur') {
+            $moduleDeptId = $this->resolveModuleDepartmentId($module);
+            if ($user->department_id && $moduleDeptId && $moduleDeptId === $user->department_id) {
+                return;
+            }
+        }
+
+        abort(403, 'Anda tidak memiliki hak akses ke modul ini.');
+    }
+
     /**
      * Display a listing of modules for a course class or all modules for the lecturer.
      */
@@ -24,24 +100,43 @@ class ModuleController extends Controller
 
         $user = Auth::user();
 
-        // Jika super_admin, dapat melihat modul semua kelas
+        // Super Admin: read-only catalog of approved modules across campus
         if ($user->role === 'super_admin') {
-            $myClasses = CourseClass::orderBy('name')->get();
+            $departmentId = $request->query('department_id');
+            $departments = Department::with('faculty')->orderBy('name')->get();
+            $selectedDepartment = $departmentId ? Department::find($departmentId) : null;
 
-            $query = Module::with(['courseClass', 'courseClass.dosen']);
+            $query = Module::with([
+                'course.department.faculty',
+                'author.department',
+                'courseClass.dosen',
+                'sayembara',
+            ])
+                ->withCount('meetings')
+                ->where('status', 'approved');
 
-            if ($classId) {
-                $selectedClass = CourseClass::findOrFail($classId);
-                $query->where('course_class_id', $classId);
+            if ($departmentId) {
+                $query->where(function ($q) use ($departmentId) {
+                    $q->whereHas('course', fn ($cq) => $cq->where('department_id', $departmentId))
+                        ->orWhereHas('author', fn ($aq) => $aq->where('department_id', $departmentId));
+                });
             }
 
             if ($search) {
-                $query->where('title', 'like', "%{$search}%");
+                $query->where(function ($q) use ($search) {
+                    $q->where('title', 'like', "%{$search}%")
+                        ->orWhereHas('course', fn ($cq) => $cq->where('name', 'like', "%{$search}%")->orWhere('code', 'like', "%{$search}%"))
+                        ->orWhereHas('author', fn ($aq) => $aq->where('name', 'like', "%{$search}%"));
+                });
             }
 
             $modules = $query->latest()->paginate(10)->withQueryString();
 
-            return view('dosen.modules.index', compact('modules', 'selectedClass', 'myClasses', 'search'));
+            return view('superadmin.modules.index', compact('modules', 'departments', 'selectedDepartment', 'search'));
+        }
+
+        if ($user->role !== 'dosen') {
+            abort(403, 'Akses terbatas untuk Dosen.');
         }
 
         // Lecturer's classes for the filter / upload modal dropdown
@@ -59,7 +154,10 @@ class ModuleController extends Controller
             $query->where('course_class_id', $classId);
         } else {
             $myClassIds = $myClasses->pluck('id');
-            $query->whereIn('course_class_id', $myClassIds)->with('courseClass');
+            $query->where(function ($q) use ($myClassIds, $user) {
+                $q->whereIn('course_class_id', $myClassIds)
+                    ->orWhere('author_id', $user->id);
+            })->with('courseClass');
         }
 
         if ($search) {
@@ -81,21 +179,26 @@ class ModuleController extends Controller
                 ->with('info', 'Penyusunan modul baru saat ini dilakukan melalui jalur Sayembara Modul prodi.');
         }
 
-        return redirect()->route('modules.index', ['class_id' => $request->query('class_id')]);
+        abort(403, 'Akses terbatas untuk Dosen.');
     }
 
     /**
-     * Store a newly created module in storage.
+     * Store a newly created module in storage (Strictly Dosen Only).
      */
     public function store(Request $request): RedirectResponse
     {
-        $fileType = strtolower($request->input('file_type', $request->input('upload_type', 'pdf')));
+        $user = Auth::user();
+        if (! $user || $user->role !== 'dosen') {
+            abort(403, 'Hanya Dosen yang diperkenankan mengunggah modul praktikum.');
+        }
+
+        $fileType = strtolower((string) $request->input('file_type', $request->input('upload_type', 'pdf')));
 
         if ($fileType === 'link' || $request->filled('link_url')) {
-            $request->validate([
+            $validated = $request->validate([
                 'course_class_id' => ['required', 'exists:course_classes,id'],
                 'title' => ['required', 'string', 'max:255'],
-                'link_url' => ['required', 'url', 'max:1000'],
+                'link_url' => ['required', 'url:http,https', 'max:1000'],
             ], [
                 'course_class_id.required' => 'Ruang kelas wajib dipilih.',
                 'course_class_id.exists' => 'Ruang kelas yang dipilih tidak valid.',
@@ -106,33 +209,33 @@ class ModuleController extends Controller
                 'link_url.max' => 'Tautan modul maksimal 1000 karakter.',
             ]);
 
-            $courseClass = CourseClass::where('id', $request->input('course_class_id'))
-                ->when(Auth::user()->role !== 'super_admin', function ($q) {
-                    $q->where('dosen_id', Auth::id());
-                })
+            $courseClass = CourseClass::where('id', $validated['course_class_id'])
+                ->where('dosen_id', $user->id)
                 ->firstOrFail();
 
-            Module::create([
-                'author_id' => Auth::id(),
+            $module = new Module([
+                'author_id' => $user->id,
                 'course_id' => $courseClass->course_id,
                 'course_class_id' => $courseClass->id,
-                'title' => $request->input('title'),
+                'title' => $validated['title'],
                 'storage_type' => 'link',
-                'file_path' => $request->input('link_url'),
-                'is_locked' => true,
-                'status' => 'draft',
+                'file_path' => $validated['link_url'],
             ]);
+            $module->is_locked = true;
+            $module->is_master = false;
+            $module->status = 'draft';
+            $module->save();
 
             return redirect()
                 ->route('modules.index', ['class_id' => $courseClass->id])
                 ->with('success', 'Modul praktikum berhasil ditambahkan berupa tautan/link dalam status Draft (Terkunci)!');
         }
 
-        // Default: File PDF
-        $request->validate([
+        // Default: File PDF (stored on private local disk, SEC-05)
+        $validated = $request->validate([
             'course_class_id' => ['required', 'exists:course_classes,id'],
             'title' => ['required', 'string', 'max:255'],
-            'file' => ['required', 'file', 'mimes:pdf', 'max:5120'], // Max 5MB (5120 KB)
+            'file' => ['required', 'file', 'mimes:pdf', 'max:5120'],
         ], [
             'course_class_id.required' => 'Ruang kelas wajib dipilih.',
             'course_class_id.exists' => 'Ruang kelas yang dipilih tidak valid.',
@@ -144,28 +247,24 @@ class ModuleController extends Controller
             'file.max' => 'Ukuran file modul maksimal adalah 5MB.',
         ]);
 
-        // Ensure the course class belongs to the currently logged-in lecturer (or super_admin)
-        $courseClass = CourseClass::where('id', $request->input('course_class_id'))
-            ->when(Auth::user()->role !== 'super_admin', function ($q) {
-                $q->where('dosen_id', Auth::id());
-            })
+        $courseClass = CourseClass::where('id', $validated['course_class_id'])
+            ->where('dosen_id', $user->id)
             ->firstOrFail();
 
-        // Upload file using Laravel Storage (disk 'public', folder 'modules')
-        $uploadedFile = $request->file('file');
-        $filePath = $uploadedFile->store('modules', 'public');
+        $filePath = $request->file('file')->store('modules', 'local');
 
-        // Save module with status 'draft', is_locked true, and storage_type 'pdf'
-        Module::create([
-            'author_id' => Auth::id(),
+        $module = new Module([
+            'author_id' => $user->id,
             'course_id' => $courseClass->course_id,
             'course_class_id' => $courseClass->id,
-            'title' => $request->input('title'),
+            'title' => $validated['title'],
             'storage_type' => 'pdf',
             'file_path' => $filePath,
-            'is_locked' => true,
-            'status' => 'draft',
         ]);
+        $module->is_locked = true;
+        $module->is_master = false;
+        $module->status = 'draft';
+        $module->save();
 
         return redirect()
             ->route('modules.index', ['class_id' => $courseClass->id])
@@ -173,30 +272,29 @@ class ModuleController extends Controller
     }
 
     /**
-     * Display or stream the specified module file.
+     * Display or stream the specified module file securely.
      */
-    public function show(Module $module): BinaryFileResponse|RedirectResponse
+    public function show(Module $module): StreamedResponse|RedirectResponse
     {
-        // Check authorization: lecturer must own the class, staff (admin/kajur), or any authenticated user for approved modules
-        $courseClass = $module->courseClass;
-        $user = Auth::user();
+        $this->authorizeReadAccess($module, Auth::user());
 
-        $isLecturer = $courseClass && $courseClass->dosen_id === $user?->id;
-        $isStaff = in_array($user?->role, ['super_admin', 'kajur']);
-        $isApprovedAccessible = $user && $module->status === 'approved';
-
-        if (! $isLecturer && ! $isStaff && ! $isApprovedAccessible) {
-            abort(403, 'Anda tidak memiliki hak akses ke modul ini.');
+        if ($module->storage_type === 'pdf' && $module->file_path) {
+            foreach (['local', 'public'] as $disk) {
+                if (Storage::disk($disk)->exists($module->file_path)) {
+                    return Storage::disk($disk)->response(
+                        $module->file_path,
+                        basename($module->file_path),
+                        ['Content-Type' => 'application/pdf'],
+                        'inline'
+                    );
+                }
+            }
         }
 
-        if ($module->storage_type === 'pdf' && Storage::disk('public')->exists($module->file_path)) {
-            return response()->file(Storage::disk('public')->path($module->file_path), [
-                'Content-Type' => 'application/pdf',
-                'Content-Disposition' => 'inline; filename="'.basename($module->file_path).'"',
-            ]);
-        }
-
-        if (in_array($module->storage_type, ['link', 'gdrive']) || str_starts_with($module->file_path, 'http://') || str_starts_with($module->file_path, 'https://')) {
+        if (
+            in_array($module->storage_type, ['link', 'gdrive'], true)
+            || ($module->file_path && (str_starts_with($module->file_path, 'http://') || str_starts_with($module->file_path, 'https://')))
+        ) {
             return redirect()->away($module->file_path);
         }
 
@@ -208,17 +306,7 @@ class ModuleController extends Controller
      */
     public function showLms(Module $module): View
     {
-        $courseClass = $module->courseClass;
-        $user = Auth::user();
-
-        $isAuthor = $module->author_id === $user?->id;
-        $isLecturer = ($courseClass && $courseClass->dosen_id === $user?->id) || $isAuthor;
-        $isStaff = in_array($user?->role, ['super_admin', 'kajur']);
-        $isApprovedAccessible = $user && $module->status === 'approved';
-
-        if (! $isLecturer && ! $isStaff && ! $isApprovedAccessible) {
-            abort(403, 'Anda tidak memiliki hak akses ke modul ini.');
-        }
+        $this->authorizeReadAccess($module, Auth::user());
 
         $module->load([
             'course.department',
@@ -229,6 +317,38 @@ class ModuleController extends Controller
         ]);
 
         return view('modules.show_lms', compact('module'));
+    }
+
+    /**
+     * Securely stream or download an LMS attachment item (SEC-01 & SEC-05).
+     */
+    public function downloadItem(Module $module, ModuleItem $item): StreamedResponse
+    {
+        if (! $item->meeting || $item->meeting->module_id !== $module->id) {
+            abort(404, 'Berkas materi tidak ditemukan pada modul ini.');
+        }
+
+        $this->authorizeReadAccess($module, Auth::user());
+
+        if ($item->type !== 'file' || empty($item->file_path)) {
+            abort(404, 'Berkas lampiran tidak tersedia.');
+        }
+
+        foreach (['local', 'public'] as $disk) {
+            if (Storage::disk($disk)->exists($item->file_path)) {
+                $ext = strtolower(pathinfo($item->file_path, PATHINFO_EXTENSION));
+                $disposition = $ext === 'pdf' ? 'inline' : 'attachment';
+
+                return Storage::disk($disk)->response(
+                    $item->file_path,
+                    basename($item->file_path),
+                    [],
+                    $disposition
+                );
+            }
+        }
+
+        abort(404, 'Berkas lampiran tidak ditemukan di server.');
     }
 
     /**
@@ -244,9 +364,21 @@ class ModuleController extends Controller
      */
     public function update(Request $request, Module $module): RedirectResponse
     {
-        $courseClass = $module->courseClass;
-        if ($courseClass->dosen_id !== Auth::id()) {
+        $this->ensureNotLockedMaster($module);
+
+        if (! $this->isModuleOwner($module, Auth::user())) {
             abort(403, 'Anda tidak memiliki hak akses untuk mengubah modul ini.');
+        }
+
+        if ($module->status === 'waiting_review') {
+            abort(403, 'Modul sedang dalam peninjauan Ketua Jurusan dan terkunci dari perubahan.');
+        }
+
+        if ($module->sayembara) {
+            $module->sayembara->syncExpirationStatus();
+            if ($module->sayembara->status === 'closed') {
+                abort(403, 'Sayembara untuk modul ini telah ditutup. Perubahan tidak lagi diizinkan.');
+            }
         }
 
         $validated = $request->validate([
@@ -266,14 +398,22 @@ class ModuleController extends Controller
      */
     public function destroy(Module $module): RedirectResponse
     {
-        $courseClass = $module->courseClass;
-        if ($courseClass->dosen_id !== Auth::id()) {
+        $this->ensureNotLockedMaster($module);
+
+        if (! $this->isModuleOwner($module, Auth::user())) {
             abort(403, 'Anda tidak memiliki hak akses untuk menghapus modul ini.');
         }
 
-        // Delete the physical file from public disk if exists
-        if ($module->storage_type === 'pdf' && $module->file_path && Storage::disk('public')->exists($module->file_path)) {
-            Storage::disk('public')->delete($module->file_path);
+        if ($module->status === 'waiting_review') {
+            abort(403, 'Modul sedang dalam peninjauan Ketua Jurusan dan tidak dapat dihapus.');
+        }
+
+        if ($module->storage_type === 'pdf' && $module->file_path) {
+            foreach (['local', 'public'] as $disk) {
+                if (Storage::disk($disk)->exists($module->file_path)) {
+                    Storage::disk($disk)->delete($module->file_path);
+                }
+            }
         }
 
         $classId = $module->course_class_id;
@@ -289,13 +429,26 @@ class ModuleController extends Controller
      */
     public function submit(Module $module): RedirectResponse
     {
-        $courseClass = $module->courseClass;
-        if ($courseClass && $courseClass->dosen_id !== Auth::id()) {
+        $this->ensureNotLockedMaster($module);
+
+        if (! $this->isModuleOwner($module, Auth::user())) {
             abort(403, 'Anda tidak memiliki hak akses untuk mengajukan modul ini.');
         }
 
-        if (in_array($module->status, ['draft', 'revision'])) {
+        if ($module->sayembara) {
+            $module->sayembara->syncExpirationStatus();
+
+            if ($module->sayembara->status !== 'open') {
+                return redirect()->back()->with('error', 'Sayembara ini telah ditutup. Pengajuan modul tidak lagi diizinkan.');
+            }
+            if ($module->sayembara->isExpired()) {
+                return redirect()->back()->with('error', 'Batas waktu pengajuan modul sayembara ini telah berakhir.');
+            }
+        }
+
+        if (in_array($module->status, ['draft', 'revision'], true)) {
             $module->status = 'waiting_review';
+            $module->is_locked = true;
             $module->save();
 
             return redirect()->back()->with('success', 'Modul praktikum berhasil diajukan ke Ketua Jurusan untuk ditinjau.');
@@ -309,40 +462,53 @@ class ModuleController extends Controller
      */
     public function updateRevision(Request $request, Module $module): RedirectResponse
     {
-        $courseClass = $module->courseClass;
-        if ($courseClass && $courseClass->dosen_id !== Auth::id() && Auth::user()->role !== 'super_admin') {
+        $this->ensureNotLockedMaster($module);
+
+        if (! $this->isModuleOwner($module, Auth::user())) {
             abort(403, 'Anda tidak memiliki hak akses untuk merevisi modul ini.');
+        }
+
+        if ($module->sayembara) {
+            $module->sayembara->syncExpirationStatus();
+            if ($module->sayembara->status !== 'open') {
+                return redirect()->back()->with('error', 'Sayembara ini telah ditutup. Revisi tidak lagi diizinkan.');
+            }
         }
 
         if ($module->status !== 'revision') {
             return redirect()->back()->with('error', 'Modul tidak dalam status revisi.');
         }
 
-        $fileType = strtolower($request->input('file_type', $request->input('upload_type', in_array($module->storage_type, ['link', 'gdrive']) ? 'link' : 'pdf')));
+        $fileType = strtolower((string) $request->input('file_type', $request->input('upload_type', in_array($module->storage_type, ['link', 'gdrive'], true) ? 'link' : 'pdf')));
 
         if ($fileType === 'link' || $request->filled('link_url')) {
-            $request->validate([
-                'link_url' => ['required', 'url', 'max:1000'],
+            $validated = $request->validate([
+                'link_url' => ['required', 'url:http,https', 'max:1000'],
             ], [
                 'link_url.required' => 'Tautan / link modul perbaikan wajib diisi.',
                 'link_url.url' => 'Format tautan tidak valid (harus diawali http:// atau https://).',
                 'link_url.max' => 'Tautan modul maksimal 1000 karakter.',
             ]);
 
-            if ($module->storage_type === 'pdf' && $module->file_path && Storage::disk('public')->exists($module->file_path)) {
-                Storage::disk('public')->delete($module->file_path);
+            if ($module->storage_type === 'pdf' && $module->file_path) {
+                foreach (['local', 'public'] as $disk) {
+                    if (Storage::disk($disk)->exists($module->file_path)) {
+                        Storage::disk($disk)->delete($module->file_path);
+                    }
+                }
             }
 
             $module->storage_type = 'link';
-            $module->file_path = $request->input('link_url');
+            $module->file_path = $validated['link_url'];
             $module->status = 'waiting_review';
+            $module->is_locked = true;
             $module->save();
 
             return redirect()->back()->with('success', 'Tautan modul perbaikan berhasil diajukan kembali ke Ketua Jurusan untuk ditinjau.');
         }
 
         $request->validate([
-            'file' => ['required', 'file', 'mimes:pdf', 'max:5120'], // Max 5MB (5120 KB)
+            'file' => ['required', 'file', 'mimes:pdf', 'max:5120'],
         ], [
             'file.required' => 'File modul PDF perbaikan wajib diunggah.',
             'file.file' => 'Berkas yang diunggah harus berupa file.',
@@ -350,16 +516,20 @@ class ModuleController extends Controller
             'file.max' => 'Ukuran file modul maksimal adalah 5MB.',
         ]);
 
-        if ($module->storage_type === 'pdf' && $module->file_path && Storage::disk('public')->exists($module->file_path)) {
-            Storage::disk('public')->delete($module->file_path);
+        if ($module->storage_type === 'pdf' && $module->file_path) {
+            foreach (['local', 'public'] as $disk) {
+                if (Storage::disk($disk)->exists($module->file_path)) {
+                    Storage::disk($disk)->delete($module->file_path);
+                }
+            }
         }
 
-        $uploadedFile = $request->file('file');
-        $filePath = $uploadedFile->store('modules', 'public');
+        $filePath = $request->file('file')->store('modules', 'local');
 
         $module->storage_type = 'pdf';
         $module->file_path = $filePath;
         $module->status = 'waiting_review';
+        $module->is_locked = true;
         $module->save();
 
         return redirect()->back()->with('success', 'Modul revisi berhasil diunggah dan diajukan kembali ke Ketua Jurusan untuk ditinjau.');

@@ -74,13 +74,15 @@ class UserController extends Controller
             'department_id.exists' => 'Jurusan yang dipilih tidak valid.',
         ]);
 
-        User::create([
+        $newUser = new User([
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'role' => $validated['role'],
-            'department_id' => $validated['department_id'] ?: null,
-            'password' => 'password', // Default password
+            'password' => 'password', // Default password (hashed by User casts)
         ]);
+        // SEC-02: Explicit assignment for guarded privilege columns
+        $newUser->role = $validated['role'];
+        $newUser->department_id = $validated['department_id'] ?: null;
+        $newUser->save();
 
         return redirect()->route('users.index')
             ->with('success', 'Pengguna baru berhasil ditambahkan dengan password default "password".');
@@ -137,12 +139,14 @@ class UserController extends Controller
             'department_id.exists' => 'Jurusan yang dipilih tidak valid.',
         ]);
 
-        $user->update([
+        $user->fill([
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'role' => $validated['role'],
-            'department_id' => $validated['department_id'] ?: null,
         ]);
+        // SEC-02: Explicit assignment for guarded privilege columns
+        $user->role = $validated['role'];
+        $user->department_id = $validated['department_id'] ?: null;
+        $user->save();
 
         return redirect()->route('users.index')
             ->with('success', 'Data pengguna berhasil diperbarui.');

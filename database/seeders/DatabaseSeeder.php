@@ -32,14 +32,14 @@ class DatabaseSeeder extends Seeder
         ]);
 
         // 3. Buat 4 Akun User
-        $superAdmin = User::create([
+        $superAdmin = User::forceCreate([
             'name' => 'Super Admin',
             'email' => 'admin@kampus.ac.id',
             'password' => Hash::make('password'),
             'role' => 'super_admin',
         ]);
 
-        $kajur = User::create([
+        $kajur = User::forceCreate([
             'department_id' => $department->id,
             'name' => 'Kajur TI',
             'email' => 'kajur@kampus.ac.id',
@@ -47,7 +47,7 @@ class DatabaseSeeder extends Seeder
             'role' => 'kajur',
         ]);
 
-        $dosen = User::create([
+        $dosen = User::forceCreate([
             'department_id' => $department->id,
             'name' => 'Dosen TI',
             'email' => 'dosen@kampus.ac.id',
@@ -55,7 +55,7 @@ class DatabaseSeeder extends Seeder
             'role' => 'dosen',
         ]);
 
-        $mahasiswa = User::create([
+        $mahasiswa = User::forceCreate([
             'department_id' => $department->id,
             'name' => 'Mahasiswa',
             'email' => 'mahasiswa@kampus.ac.id',
@@ -63,27 +63,40 @@ class DatabaseSeeder extends Seeder
             'role' => 'mahasiswa',
         ]);
 
-        // 4. Buat 1 Ruang Kelas (CourseClass)
+        // 4. Buat 1 Mata Kuliah & 1 Ruang Kelas (CourseClass)
+        $course = \App\Models\Course::forceCreate([
+            'department_id' => $department->id,
+            'code' => 'IF204',
+            'name' => 'Praktikum Pemrograman Web',
+            'description' => 'Mata kuliah praktikum pengembangan aplikasi web modern berbasis framework Laravel.',
+        ]);
+
         $courseClass = CourseClass::create([
             'dosen_id' => $dosen->id,
+            'course_id' => $course->id,
             'name' => 'Praktikum Pemrograman Web',
             'referral_code' => 'WEB2026',
         ]);
 
         // 5. Buat 2 Modul di dalam kelas tersebut
         // Modul 1: untuk tes tampil di halaman publik
-        Module::create([
+        $approvedModule = Module::forceCreate([
+            'author_id' => $dosen->id,
+            'course_id' => $course->id,
             'course_class_id' => $courseClass->id,
             'title' => 'Modul 1: Pengenalan Laravel',
             'storage_type' => 'pdf',
             'file_path' => 'dummy.pdf',
             'status' => 'approved',
-            'is_locked' => false,
+            'is_master' => true,
+            'is_locked' => true,
             'kajur_id' => $kajur->id,
         ]);
 
         // Modul 2: untuk tes Dasbor Kajur
-        Module::create([
+        Module::forceCreate([
+            'author_id' => $dosen->id,
+            'course_id' => $course->id,
             'course_class_id' => $courseClass->id,
             'title' => 'Modul 2: Migration & Seeder',
             'storage_type' => 'pdf',

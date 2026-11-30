@@ -21,8 +21,8 @@ class LmsBuilderController extends Controller
     {
         $user = Auth::user();
 
-        if ($user->role === 'super_admin') {
-            return;
+        if (! $user || $user->role !== 'dosen') {
+            abort(403, 'Hanya Dosen penyusun yang diizinkan menyunting isi materi modul.');
         }
 
         $isAuthor = $module->author_id === $user->id;
@@ -32,18 +32,21 @@ class LmsBuilderController extends Controller
             abort(403, 'Anda tidak memiliki hak akses untuk menyunting modul ini.');
         }
 
-        // Check if module is already approved or master (permanently locked)
+        // FLOW-02: Approved / master module is permanently locked
         if ($module->status === 'approved' || $module->is_master) {
-            abort(403, 'Modul resmi yang telah disahkan oleh Program Studi bersifat permanen dan terkunci dari perubahan.');
+            abort(403, 'Master modul yang sudah disahkan tidak dapat diubah atau dihapus.');
         }
 
-        // Check if associated sayembara is already closed
-        if ($module->sayembara && $module->sayembara->status === 'closed') {
-            abort(403, 'Sayembara untuk modul ini telah ditutup. Penyuntingan tidak lagi diizinkan.');
+        // Check if associated sayembara has expired or is already closed
+        if ($module->sayembara) {
+            $module->sayembara->syncExpirationStatus();
+            if ($module->sayembara->status === 'closed') {
+                abort(403, 'Sayembara untuk modul ini telah ditutup. Penyuntingan tidak lagi diizinkan.');
+            }
         }
 
         // Check if module is locked under review
-        if ($module->status === 'waiting_review' || ($module->is_locked && ! in_array($module->status, ['draft', 'revision']))) {
+        if ($module->status === 'waiting_review' || ($module->is_locked && ! in_array($module->status, ['draft', 'revision'], true))) {
             abort(403, 'Modul ini sedang dalam proses peninjauan oleh Kajur dan berstatus terkunci.');
         }
     }
@@ -193,12 +196,12 @@ class LmsBuilderController extends Controller
         } elseif ($type === 'video_link') {
             $validated = $request->validate([
                 'title'        => ['required', 'string', 'max:255'],
-                'video_url'    => ['required', 'url', 'max:1000'],
+                'video_url'    => ['required', 'url:http,https', 'max:1000'],
                 'content_body' => ['nullable', 'string', 'max:1000'],
             ], [
                 'title.required'     => 'Judul video wajib diisi.',
-                'video_url.required' => 'URL video YouTube wajib diisi.',
-                'video_url.url'      => 'Format link URL tidak valid.',
+                'video_url.required' => 'URL video YouTube atau Google Drive wajib diisi.',
+                'video_url.url'      => 'Format link URL tidak valid (wajib http:// atau https://).',
             ]);
 
             ModuleItem::create([
@@ -212,16 +215,16 @@ class LmsBuilderController extends Controller
         } elseif ($type === 'file') {
             $validated = $request->validate([
                 'title'        => ['required', 'string', 'max:255'],
-                'file'         => ['required', 'file', 'mimes:pdf,ppt,pptx,zip,docx', 'max:10240'], // 10MB
+                'file'         => ['required', 'file', 'mimes:pdf,ppt,pptx,docx,png,jpg,jpeg,webp', 'max:10240'], // 10MB, SEC-05
                 'content_body' => ['nullable', 'string', 'max:1000'],
             ], [
                 'title.required' => 'Judul berkas materi wajib diisi.',
                 'file.required'  => 'Berkas file materi wajib diunggah.',
-                'file.mimes'     => 'Format berkas harus berupa PDF, PPT, PPTX, DOCX, atau ZIP.',
+                'file.mimes'     => 'Format berkas harus berupa PDF, PPT, PPTX, DOCX, PNG, JPG, atau WEBP.',
                 'file.max'       => 'Ukuran berkas maksimal 10 MB.',
             ]);
 
-            $path = $request->file('file')->store('module_items', 'public');
+            $path = $request->file('file')->store('module_items', 'local');
 
             ModuleItem::create([
                 'module_meeting_id' => $meeting->id,
@@ -249,8 +252,12 @@ class LmsBuilderController extends Controller
         $this->authorizeModuleAccess($module);
 
         $title = $item->title;
-        if ($item->type === 'file' && $item->file_path && Storage::disk('public')->exists($item->file_path)) {
-            Storage::disk('public')->delete($item->file_path);
+        if ($item->type === 'file' && $item->file_path) {
+            foreach (['local', 'public'] as $disk) {
+                if (Storage::disk($disk)->exists($item->file_path)) {
+                    Storage::disk($disk)->delete($item->file_path);
+                }
+            }
         }
 
         $item->delete();
@@ -266,10 +273,12 @@ class LmsBuilderController extends Controller
     public function submit(Request $request, Module $module): RedirectResponse
     {
         if ($module->sayembara) {
+            $module->sayembara->syncExpirationStatus();
+
             if ($module->sayembara->status !== 'open') {
                 return redirect()->back()->with('error', 'Sayembara ini telah ditutup. Pengajuan modul tidak lagi diizinkan.');
             }
-            if ($module->sayembara->end_date && now()->toDateString() > $module->sayembara->end_date->toDateString()) {
+            if ($module->sayembara->isExpired()) {
                 return redirect()->back()->with('error', 'Batas waktu pengajuan modul sayembara ini telah berakhir.');
             }
         }
@@ -280,10 +289,9 @@ class LmsBuilderController extends Controller
             return redirect()->back()->with('error', 'Modul minimal harus memiliki 1 pertemuan sebelum diajukan ke Kajur.');
         }
 
-        $module->update([
-            'is_locked' => true,
-            'status'    => 'waiting_review',
-        ]);
+        $module->is_locked = true;
+        $module->status = 'waiting_review';
+        $module->save();
 
         if ($module->sayembara_id) {
             return redirect()

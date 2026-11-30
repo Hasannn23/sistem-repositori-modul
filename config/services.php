@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    'bridge' => [
+        'base_url' => env('SSO_BRIDGE_URL', 'https://bridge.uinssc.ac.id'),
+        'timeout' => (int) env('SSO_TIMEOUT', 10),
+        'email_fallback_domain' => env('SSO_EMAIL_FALLBACK_DOMAIN', 'sso.uinssc.ac.id'),
+        'verify_ssl' => filter_var(env('SSO_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+        'allow_public_registration' => filter_var(env('ALLOW_PUBLIC_REGISTRATION', false), FILTER_VALIDATE_BOOLEAN),
+    ],
+
 ];

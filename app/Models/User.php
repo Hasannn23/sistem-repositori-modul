@@ -24,13 +24,11 @@ class User extends Authenticatable
      * @var list<string>
      */
     protected $fillable = [
-        'department_id',
         'name',
         'email',
         'nim',
         'nidn',
         'password',
-        'role',
     ];
 
     /**
@@ -98,6 +96,40 @@ class User extends Authenticatable
     public function joinedClasses(): BelongsToMany
     {
         return $this->belongsToMany(CourseClass::class, 'course_class_user')->withTimestamps();
+    }
+
+    /**
+     * Check whether this student is enrolled in a class that authorizes access to the given approved module.
+     */
+    public function isEnrolledForModule(Module $module): bool
+    {
+        if ($module->status !== 'approved') {
+            return false;
+        }
+
+        return $this->joinedClasses()
+            ->where(function ($query) use ($module) {
+                $hasCondition = false;
+
+                if ($module->course_class_id) {
+                    $query->where('course_classes.id', $module->course_class_id);
+                    $hasCondition = true;
+                }
+
+                if ($module->is_master && $module->course_id) {
+                    if ($hasCondition) {
+                        $query->orWhere('course_classes.course_id', $module->course_id);
+                    } else {
+                        $query->where('course_classes.course_id', $module->course_id);
+                        $hasCondition = true;
+                    }
+                }
+
+                if (! $hasCondition) {
+                    $query->whereRaw('1 = 0');
+                }
+            })
+            ->exists();
     }
 
     /**

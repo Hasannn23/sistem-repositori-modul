@@ -13,24 +13,67 @@ use Illuminate\View\View;
 class StudentController extends Controller
 {
     /**
-     * Display the student dashboard with join form and joined classes.
+     * Display the student overview dashboard (summary stats, quick study shortcuts, and official prodi catalog).
      */
     public function index(): View
     {
         /** @var User $user */
         $user = Auth::user();
+        if (! $user || $user->role !== 'mahasiswa') {
+            abort(403, 'Akses terbatas untuk Mahasiswa.');
+        }
 
-        // Ambil daftar kelas yang sudah diikuti mahasiswa beserta relasi dosen, jurusan, dan master modul
         $joinedClasses = $user->joinedClasses()
-            ->with(['dosen.department', 'course.masterModule'])
+            ->with(['dosen.department', 'course.masterModule' => fn ($q) => $q->withCount('meetings')])
             ->latest('course_class_user.created_at')
             ->get();
 
         $totalClasses = $joinedClasses->count();
-        $totalActiveModules = $joinedClasses->filter(fn($c) => $c->course?->masterModule !== null)->count();
-        $totalCredits = $joinedClasses->sum(fn($c) => $c->course?->credit_hours ?? 0);
+        $totalActiveModules = $joinedClasses->filter(fn ($c) => $c->course?->masterModule !== null)->count();
+        $totalMeetings = $joinedClasses->sum(fn ($c) => $c->course?->masterModule?->meetings_count ?? 0);
+        $totalCredits = $joinedClasses->sum(fn ($c) => $c->course?->credit_hours ?? 0);
+        $recentClasses = $joinedClasses->take(6);
 
-        return view('mahasiswa.dashboard', compact('joinedClasses', 'totalClasses', 'totalActiveModules', 'totalCredits'));
+        return view('mahasiswa.dashboard', compact(
+            'joinedClasses',
+            'recentClasses',
+            'totalClasses',
+            'totalActiveModules',
+            'totalMeetings',
+            'totalCredits'
+        ));
+    }
+
+    /**
+     * Display the student's enrolled classes list and join-by-referral form.
+     */
+    public function classes(Request $request): View
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        if (! $user || $user->role !== 'mahasiswa') {
+            abort(403, 'Akses terbatas untuk Mahasiswa.');
+        }
+
+        $search = trim((string) $request->query('search', ''));
+
+        $joinedClasses = $user->joinedClasses()
+            ->with(['dosen.department', 'course.masterModule' => fn ($q) => $q->withCount('meetings')])
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('course_classes.name', 'like', "%{$search}%")
+                        ->orWhere('course_classes.referral_code', 'like', "%{$search}%")
+                        ->orWhereHas('course', function ($cq) use ($search) {
+                            $cq->where('name', 'like', "%{$search}%")
+                                ->orWhere('code', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('dosen', fn ($dq) => $dq->where('name', 'like', "%{$search}%"));
+                });
+            })
+            ->latest('course_class_user.created_at')
+            ->get();
+
+        return view('mahasiswa.classes.index', compact('joinedClasses', 'search'));
     }
 
     /**
@@ -38,6 +81,12 @@ class StudentController extends Controller
      */
     public function join(Request $request): RedirectResponse
     {
+        /** @var User $user */
+        $user = Auth::user();
+        if (! $user || $user->role !== 'mahasiswa') {
+            abort(403, 'Hanya Mahasiswa yang dapat bergabung ke ruang kelas.');
+        }
+
         // Validasi input referral_code (wajib)
         $validated = $request->validate([
             'referral_code' => ['required', 'string'],
@@ -57,9 +106,6 @@ class StudentController extends Controller
                 ->with('error', 'Kelas tidak ditemukan.');
         }
 
-        /** @var User $user */
-        $user = Auth::user();
-
         // Cek apakah user sudah bergabung
         $alreadyJoined = $user->joinedClasses()
             ->where('course_classes.id', $courseClass->id)
@@ -73,7 +119,7 @@ class StudentController extends Controller
         // Jika belum, gunakan attach() untuk menyimpan ke tabel pivot
         $user->joinedClasses()->attach($courseClass->id);
 
-        return redirect()->back()
+        return redirect()->route('student.classes.index')
             ->with('success', 'Berhasil bergabung ke kelas '.$courseClass->name.'!');
     }
 

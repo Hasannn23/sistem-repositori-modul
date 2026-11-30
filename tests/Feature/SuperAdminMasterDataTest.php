@@ -1,7 +1,9 @@
 <?php
 
+use App\Models\Course;
 use App\Models\Department;
 use App\Models\Faculty;
+use App\Models\Module;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
 
@@ -225,4 +227,45 @@ test('super admin can search users by name', function () {
     $response->assertStatus(200);
     $response->assertSee('Ahmad Dahlan');
     $response->assertDontSee('Budi Utomo');
+});
+
+test('super admin only sees approved modules in read-only repository and cannot build or upload modules', function () {
+    $superAdmin = User::factory()->create(['role' => 'super_admin']);
+    $faculty = Faculty::create(['name' => 'Fakultas Teknik']);
+    $department = Department::create(['faculty_id' => $faculty->id, 'name' => 'Informatika']);
+    $dosen = User::factory()->create(['role' => 'dosen', 'department_id' => $department->id]);
+    $course = Course::create([
+        'department_id' => $department->id,
+        'code' => 'IF101',
+        'name' => 'Algoritma Pemrograman',
+    ]);
+
+    $draftModule = Module::create([
+        'author_id' => $dosen->id,
+        'course_id' => $course->id,
+        'title' => 'Modul Draft Sayembara Baru',
+        'storage_type' => 'lms',
+        'status' => 'draft',
+        'is_locked' => false,
+    ]);
+
+    $approvedModule = Module::create([
+        'author_id' => $dosen->id,
+        'course_id' => $course->id,
+        'title' => 'Modul Resmi Disahkan Kajur',
+        'storage_type' => 'lms',
+        'status' => 'approved',
+        'is_master' => true,
+        'is_locked' => true,
+    ]);
+
+    $response = $this->actingAs($superAdmin)->get(route('modules.index'));
+    $response->assertStatus(200);
+    $response->assertSee('Modul Resmi Disahkan Kajur');
+    $response->assertDontSee('Modul Draft Sayembara Baru');
+    $response->assertDontSee('Unggah Modul Praktikum');
+
+    // Super admin cannot open LMS Builder
+    $this->actingAs($superAdmin)->get(route('modules.builder', $draftModule))->assertStatus(403);
+    $this->actingAs($superAdmin)->get(route('modules.builder', $approvedModule))->assertStatus(403);
 });

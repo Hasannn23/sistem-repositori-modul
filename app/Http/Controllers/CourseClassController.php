@@ -19,6 +19,9 @@ class CourseClassController extends Controller
     public function index(): View
     {
         $user = Auth::user();
+        if (! $user || $user->role !== 'dosen') {
+            abort(403, 'Akses terbatas untuk Dosen.');
+        }
 
         $classes = CourseClass::where('dosen_id', $user->id)
             ->with(['course.masterModule', 'students'])
@@ -56,6 +59,9 @@ class CourseClassController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $user = Auth::user();
+        if (! $user || $user->role !== 'dosen') {
+            abort(403, 'Hanya Dosen yang dapat membuat ruang kelas.');
+        }
 
         $rules = [
             'name' => ['required', 'string', 'max:255'],
@@ -74,6 +80,14 @@ class CourseClassController extends Controller
             'name.required' => 'Nama ruang kelas wajib diisi.',
             'name.max' => 'Nama ruang kelas maksimal 255 karakter.',
         ]);
+
+        // SEC-01 & FLOW-01: Verify selected course belongs to the lecturer's department
+        if (! empty($validated['course_id']) && $user->department_id) {
+            $course = Course::findOrFail($validated['course_id']);
+            if ($course->department_id !== $user->department_id) {
+                abort(403, 'Anda hanya dapat membuat kelas untuk mata kuliah di program studi Anda.');
+            }
+        }
 
         // Generate unique referral code (uppercase 6-character random string)
         do {
