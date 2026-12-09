@@ -124,4 +124,18 @@ class Module extends Model
     {
         return $value ?: $this->attributes['kajur_notes'] ?? null;
     }
+
+    /**
+     * FLOW-01: Resolve the owning department ID of this module.
+     */
+    public function resolvedDepartmentId(): ?int
+    {
+        $departmentId = $this->course?->department_id
+            ?? $this->sayembara?->department_id
+            ?? $this->courseClass?->course?->department_id
+            ?? $this->courseClass?->dosen?->department_id
+            ?? $this->author?->department_id;
+
+        return $departmentId !== null ? (int) $departmentId : null;
+    }
 }

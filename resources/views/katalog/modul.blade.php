@@ -28,6 +28,7 @@
     $firstMeetingId = $module->meetings->first()?->id;
     $allMeetingIds = $module->meetings->pluck('id')->values()->all();
     $isMahasiswa = Auth::check() && Auth::user()->role === 'mahasiswa';
+    $isSameDepartment = ! $isMahasiswa || Auth::user()->belongsToDepartment($module->resolvedDepartmentId());
     $canOpenFullModule = Auth::check() && (! $isMahasiswa || Auth::user()->isEnrolledForModule($module));
 @endphp
 <body class="font-sans antialiased text-stone-900 bg-[#F4F1EA] min-h-screen flex flex-col selection:bg-emerald-700 selection:text-white">
@@ -157,6 +158,16 @@
                                class="inline-flex items-center justify-center min-h-[44px] w-full gap-2 px-4 py-3 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors shadow-xs">
                                 <span>Buka Modul</span>
                             </a>
+                        @elseif ($isMahasiswa && ! $isSameDepartment)
+                            <div class="space-y-1">
+                                <span class="text-xs font-semibold text-rose-800">Khusus Jurusan {{ $departmentName }}</span>
+                                <p class="text-xs text-stone-600 leading-relaxed">
+                                    Modul ini hanya dapat diakses oleh mahasiswa program studi <strong class="text-stone-900">{{ $departmentName }}</strong>. Mahasiswa di luar jurusan tidak dapat bergabung ke kelas mata kuliah ini.
+                                </p>
+                            </div>
+                            <span class="inline-flex items-center justify-center min-h-[44px] w-full gap-2 px-4 py-3 text-sm font-semibold text-stone-600 bg-[#E6E2D8] border border-[#D8D2C5] rounded-xl cursor-not-allowed">
+                                <span>Akses Terbatas per Jurusan</span>
+                            </span>
                         @elseif ($isMahasiswa)
                             <div class="space-y-1">
                                 <span class="text-xs font-semibold text-amber-800">Wajib Gabung Kelas</span>
@@ -250,11 +261,16 @@
                                         </span>
                                         <div class="min-w-0">
                                             @if ($isDistinctTitle)
-                                                <span class="block text-xs font-semibold text-stone-600">Pertemuan {{ $meeting->meeting_number }}</span>
+                                                <span class="block text-xs font-semibold text-emerald-800">Pertemuan {{ $meeting->meeting_number }}</span>
                                             @endif
                                             <h3 class="text-sm sm:text-base font-bold text-stone-900 leading-snug">
                                                 {{ $meetingTitle }}
                                             </h3>
+                                            @if ($meeting->description)
+                                                <p class="text-xs text-stone-600 mt-0.5 line-clamp-2">
+                                                    {{ $meeting->description }}
+                                                </p>
+                                            @endif
                                         </div>
                                     </div>
 

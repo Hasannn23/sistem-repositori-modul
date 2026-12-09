@@ -120,7 +120,7 @@
                             <x-sayembara-participants :sayembara="$sayembara" :variant="auth()->user()->role === 'kajur' ? 'kajur' : 'dosen'" />
                         </div>
                         <span class="text-xs text-stone-600 block mt-1">
-                            Total: <strong>{{ $sayembara->modules->count() }} modul</strong> diajukan
+                            Total: <strong>{{ $totalSubmittedModulesCount }} modul</strong> diajukan
                         </span>
                     </div>
                 </div>
@@ -232,22 +232,44 @@
                 </div>
             @endif
 
-            {{-- Daftar Draf Modul yang Diajukan --}}
+            {{-- Daftar Usulan Modul (Tersaring Sesuai Hak Akses Peran) --}}
             <div class="bg-[#FDFCFA] rounded-2xl border border-[#E6E2D8] shadow-xs overflow-hidden">
                 <div class="px-6 py-4 border-b border-[#E6E2D8] flex items-center justify-between">
                     <div>
-                        <h2 class="font-bold text-base text-stone-900">Daftar Usulan Modul Peserta ({{ $sayembara->modules->count() }})</h2>
-                        <p class="text-xs text-stone-600">Usulan draf modul dari para dosen untuk dievaluasi oleh Kepala Jurusan.</p>
+                        @if (auth()->user()->role === 'dosen')
+                            <h2 class="font-bold text-base text-stone-900">Modul Anda pada Sayembara Ini ({{ $visibleModules->count() }})</h2>
+                            <p class="text-xs text-stone-600">Hanya draf atau pengajuan milik Anda serta Master Modul resmi pemenang (jika telah ditetapkan) yang ditampilkan di sini.</p>
+                        @elseif (auth()->user()->role === 'super_admin')
+                            <h2 class="font-bold text-base text-stone-900">Modul Resmi Terpilih ({{ $visibleModules->count() }})</h2>
+                            <p class="text-xs text-stone-600">Menampilkan modul resmi yang telah disahkan Kepala Jurusan (Mode Hanya Lihat).</p>
+                        @else
+                            <h2 class="font-bold text-base text-stone-900">Daftar Usulan Modul Diajukan ({{ $visibleModules->count() }})</h2>
+                            <p class="text-xs text-stone-600">Usulan modul yang telah diajukan oleh para dosen untuk dievaluasi oleh Kepala Jurusan.</p>
+                        @endif
                     </div>
                 </div>
 
-                @if ($sayembara->modules->isEmpty())
+                @if ($visibleModules->isEmpty())
                     <div class="p-8 text-center text-sm text-stone-600">
-                        Belum ada modul yang diajukan untuk sayembara ini.
+                        @if (auth()->user()->role === 'dosen')
+                            Anda belum menyusun atau mengajukan modul pada sayembara ini.
+                        @elseif (auth()->user()->role === 'super_admin')
+                            Belum ada modul resmi yang disahkan pada sayembara ini.
+                        @else
+                            Belum ada modul yang diajukan oleh dosen untuk sayembara ini.
+                        @endif
                     </div>
                 @else
                     <div class="divide-y divide-[#E6E2D8]">
-                        @foreach ($sayembara->modules as $mod)
+                        @foreach ($visibleModules as $mod)
+                            @php
+                                $isModOwner = auth()->user()->role === 'dosen'
+                                    && (auth()->id() === $mod->author_id || ($mod->courseClass && $mod->courseClass->dosen_id === auth()->id()));
+                                $canSeeRevisionNote = $isModOwner || auth()->user()->role === 'kajur';
+                                $canOpenMod = $mod->status === 'approved'
+                                    || $isModOwner
+                                    || (auth()->user()->role === 'kajur' && $mod->status !== 'draft');
+                            @endphp
                             <div class="p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 {{ $mod->is_master ? 'bg-amber-50/40 border-l-4 border-[#BA8A30]' : '' }}">
                                 <div class="space-y-1.5">
                                     <div class="flex flex-wrap items-center gap-2">
@@ -291,7 +313,7 @@
                                         {{ $mod->title }}
                                     </p>
 
-                                    @if ($mod->status === 'revision' && ($mod->revision_note || $mod->kajur_notes))
+                                    @if ($canSeeRevisionNote && $mod->status === 'revision' && ($mod->revision_note || $mod->kajur_notes))
                                         <div class="bg-rose-50 border-l-4 border-rose-500 p-4 text-rose-800 rounded-r-xl my-2 text-sm shadow-2xs">
                                             <div class="flex items-center gap-1.5 font-bold mb-1 text-rose-900">
                                                 <svg class="w-4 h-4 text-rose-700 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -314,13 +336,15 @@
                                 </div>
 
                                 <div class="flex flex-wrap items-center gap-2 shrink-0">
-                                    <a href="{{ route('modules.lms', $mod) }}"
-                                       class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs rounded-xl border border-emerald-200 transition-colors">
-                                        Buka Modul
-                                    </a>
+                                    @if ($canOpenMod)
+                                        <a href="{{ route('modules.lms', $mod) }}"
+                                           class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs rounded-xl border border-emerald-200 transition-colors">
+                                            Buka Modul
+                                        </a>
+                                    @endif
 
                                     {{-- Editor Modul khusus Dosen penyusun sesuai route role:dosen --}}
-                                    @if (auth()->user()->role === 'dosen' && (auth()->id() === $mod->author_id || ($mod->courseClass && $mod->courseClass->dosen_id === auth()->id())))
+                                    @if ($isModOwner)
                                         @if (in_array($mod->status, ['draft', 'revision']) && !$mod->is_master && $sayembara->status === 'open')
                                             <a href="{{ route('dosen.modules.builder', $mod) }}"
                                                class="inline-flex items-center justify-center min-h-[44px] gap-1.5 px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-semibold text-xs rounded-xl shadow-xs transition-colors">
@@ -332,19 +356,19 @@
                                         @endif
                                     @endif
 
-                                    @if (auth()->user()->role === 'kajur')
+                                    @if (auth()->user()->role === 'kajur' && $mod->status !== 'draft')
                                         <a href="{{ route('kajur.modules.review', $mod->id) }}"
                                            class="inline-flex items-center justify-center min-h-[44px] gap-1.5 px-3.5 py-2 border border-emerald-700 text-emerald-800 hover:bg-emerald-50 active:bg-emerald-100 font-semibold text-xs rounded-xl transition-colors shadow-2xs">
                                             <span>Periksa Modul</span>
                                         </a>
                                     @endif
 
-                                    @if ($mod->storage_type === 'link')
+                                    @if ($canOpenMod && $mod->storage_type === 'link')
                                         <a href="{{ $mod->file_path }}" target="_blank" rel="noopener noreferrer"
                                            class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 bg-[#F4F1EA] hover:bg-[#E6E2D8] text-stone-700 font-medium text-xs rounded-xl border border-[#D8D2C5] transition-colors">
                                             Link Asli
                                         </a>
-                                    @elseif ($mod->file_path)
+                                    @elseif ($canOpenMod && $mod->file_path)
                                         <a href="{{ route('modules.show', $mod->id) }}" target="_blank"
                                            class="inline-flex items-center justify-center min-h-[44px] px-3.5 py-2 bg-[#F4F1EA] hover:bg-[#E6E2D8] text-stone-700 font-medium text-xs rounded-xl border border-[#D8D2C5] transition-colors">
                                             PDF

@@ -99,7 +99,17 @@ class User extends Authenticatable
     }
 
     /**
-     * Check whether this student is enrolled in a class that authorizes access to the given approved module.
+     * FLOW-01: Check whether this user belongs to the given department ID (fail-closed).
+     */
+    public function belongsToDepartment(?int $departmentId): bool
+    {
+        return $this->department_id !== null
+            && $departmentId !== null
+            && (int) $this->department_id === (int) $departmentId;
+    }
+
+    /**
+     * Check whether this student belongs to the module's department and is enrolled in a matching class.
      */
     public function isEnrolledForModule(Module $module): bool
     {
@@ -107,7 +117,20 @@ class User extends Authenticatable
             return false;
         }
 
+        if (! $this->belongsToDepartment($module->resolvedDepartmentId())) {
+            return false;
+        }
+
+        $departmentId = (int) $this->department_id;
+
         return $this->joinedClasses()
+            ->where(function ($deptQuery) use ($departmentId) {
+                $deptQuery->whereHas('course', fn ($cq) => $cq->where('department_id', $departmentId))
+                    ->orWhere(function ($fallback) use ($departmentId) {
+                        $fallback->whereNull('course_classes.course_id')
+                            ->whereHas('dosen', fn ($dq) => $dq->where('department_id', $departmentId));
+                    });
+            })
             ->where(function ($query) use ($module) {
                 $hasCondition = false;
 

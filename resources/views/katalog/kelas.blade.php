@@ -17,6 +17,8 @@
 </head>
 @php
     $isMahasiswa = Auth::check() && Auth::user()->role === 'mahasiswa';
+    $classDepartmentName = $courseClass->course?->department?->name ?? $courseClass->dosen?->department?->name ?? 'Terkait';
+    $isSameDepartment = ! $isMahasiswa || Auth::user()->belongsToDepartment($courseClass->resolvedDepartmentId());
     $dosenName = $courseClass->dosen?->name ?? 'Dosen Belum Ditentukan';
     $nameParts = explode(' ', trim($dosenName));
     $initials = '';
@@ -112,9 +114,9 @@
                                     </svg>
                                     <span class="font-semibold text-stone-800">Dosen Pengampu:</span> {{ $dosenName }}
                                 </span>
-                                @if ($courseClass->dosen?->department)
+                                @if ($courseClass->course?->department || $courseClass->dosen?->department)
                                     <span>&bull;</span>
-                                    <span>Jurusan: {{ $courseClass->dosen->department->name }}</span>
+                                    <span>Jurusan: {{ $classDepartmentName }}</span>
                                 @endif
                             </div>
                         </div>
@@ -204,6 +206,10 @@
                                             </svg>
                                             <span>Buka Modul</span>
                                         </a>
+                                    @elseif ($isMahasiswa && ! $isSameDepartment)
+                                        <span class="inline-flex items-center justify-center min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm font-semibold text-stone-600 bg-[#F4F1EA] border border-[#D8D2C5] rounded-xl cursor-not-allowed">
+                                            <span>Khusus Jurusan {{ $classDepartmentName }}</span>
+                                        </span>
                                     @elseif ($isMahasiswa)
                                         <a href="{{ route('student.classes.index') }}#gabung-kelas-section"
                                            class="inline-flex items-center justify-center min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2">

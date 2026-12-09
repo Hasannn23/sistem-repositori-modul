@@ -62,4 +62,14 @@ class CourseClass extends Model
     {
         return $this->belongsToMany(User::class, 'course_class_user')->withTimestamps();
     }
+
+    /**
+     * FLOW-01: Resolve the owning department ID of this class (course first, fallback to lecturer).
+     */
+    public function resolvedDepartmentId(): ?int
+    {
+        $departmentId = $this->course?->department_id ?? $this->dosen?->department_id;
+
+        return $departmentId !== null ? (int) $departmentId : null;
+    }
 }

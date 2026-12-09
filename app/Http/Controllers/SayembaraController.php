@@ -34,7 +34,7 @@ class SayembaraController extends Controller
         $search = $request->query('search');
 
         $query = Sayembara::with(['course', 'department', 'modules.author', 'modules.courseClass.dosen'])
-            ->withCount('modules');
+            ->withCount(['modules' => fn ($mq) => $mq->where('status', '!=', 'draft')]);
 
         // FLOW-01: Strict department isolation (fail-closed if department_id is null for kajur/dosen)
         if (in_array($user->role, ['kajur', 'dosen'], true)) {
@@ -203,6 +203,30 @@ class SayembaraController extends Controller
             'modules.kajur',
         ]);
 
+        // SEC-01 & FLOW-01: Strictly isolate participant modules per role so drafts/revisions never leak across users
+        $totalSubmittedModulesCount = $sayembara->modules
+            ->filter(fn (Module $m) => $m->status !== 'draft')
+            ->count();
+
+        if ($user->role === 'dosen') {
+            $visibleModules = $sayembara->modules->filter(function (Module $m) use ($user) {
+                $isOwner = ($m->author_id !== null && $m->author_id === $user->id)
+                    || ($m->courseClass !== null && $m->courseClass->dosen_id === $user->id);
+                $isWinningMaster = (bool) $m->is_master && $m->status === 'approved';
+
+                return $isOwner || $isWinningMaster;
+            })->values();
+        } elseif ($user->role === 'kajur') {
+            $visibleModules = $sayembara->modules
+                ->filter(fn (Module $m) => $m->status !== 'draft')
+                ->values();
+        } else {
+            // Super Admin: read-only visibility of officially approved modules only
+            $visibleModules = $sayembara->modules
+                ->filter(fn (Module $m) => $m->status === 'approved')
+                ->values();
+        }
+
         $myClasses = collect();
         if ($user->role === 'dosen') {
             $myClasses = CourseClass::where('dosen_id', $user->id)
@@ -214,7 +238,7 @@ class SayembaraController extends Controller
                 ->get();
         }
 
-        return view('sayembaras.show', compact('sayembara', 'myClasses'));
+        return view('sayembaras.show', compact('sayembara', 'myClasses', 'visibleModules', 'totalSubmittedModulesCount'));
     }
 
     /**

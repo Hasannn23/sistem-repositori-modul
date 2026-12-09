@@ -148,6 +148,32 @@ class Sayembara extends Model
     }
 
     /**
+     * Get distinct lecturers who have submitted a module (non-draft) for this sayembara.
+     *
+     * @return \Illuminate\Support\Collection<int, User>
+     */
+    public function submittedParticipants()
+    {
+        if ($this->relationLoaded('modules')) {
+            return $this->modules
+                ->filter(fn (Module $m) => $m->status !== 'draft')
+                ->map(fn (Module $m) => $m->authorUser)
+                ->filter()
+                ->unique('id')
+                ->values();
+        }
+
+        return $this->modules()
+            ->where('status', '!=', 'draft')
+            ->with(['author', 'courseClass.dosen'])
+            ->get()
+            ->map(fn (Module $m) => $m->authorUser)
+            ->filter()
+            ->unique('id')
+            ->values();
+    }
+
+    /**
      * Get distinct lecturers who submitted or drafted a module for this sayembara.
      *
      * @return \Illuminate\Support\Collection<int, User>

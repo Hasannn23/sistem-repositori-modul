@@ -155,34 +155,55 @@ test('autosave rejects empty title', function () {
 |--------------------------------------------------------------------------
 */
 
-test('dosen can create a new meeting in the builder', function () {
+test('dosen can create a new meeting with title in the builder', function () {
     $s = createBuilderScenario();
 
     $this->actingAs($s['dosen'])
-        ->post(route('modules.builder.meetings.store', $s['module']))
+        ->post(route('modules.builder.meetings.store', $s['module']), [
+            'title'       => 'Pengenalan Arsitektur Basis Data',
+            'description' => 'Memahami konsep DBMS dan relasi tabel.',
+        ])
         ->assertRedirect(route('modules.builder', $s['module']))
         ->assertSessionHas('success');
 
     $meeting = ModuleMeeting::where('module_id', $s['module']->id)->first();
     expect($meeting)->not->toBeNull()
         ->and($meeting->meeting_number)->toBe(1)
-        ->and($meeting->title)->toBe('Pertemuan 1');
+        ->and($meeting->title)->toBe('Pengenalan Arsitektur Basis Data')
+        ->and($meeting->description)->toBe('Memahami konsep DBMS dan relasi tabel.');
+});
+
+test('creating a meeting without title is rejected', function () {
+    $s = createBuilderScenario();
+
+    $this->actingAs($s['dosen'])
+        ->post(route('modules.builder.meetings.store', $s['module']), [
+            'title' => '',
+        ])
+        ->assertSessionHasErrors('title');
+
+    expect(ModuleMeeting::where('module_id', $s['module']->id)->count())->toBe(0);
 });
 
 test('meeting numbers auto-increment correctly', function () {
     $s = createBuilderScenario();
 
     // Create 3 meetings
-    for ($i = 0; $i < 3; $i++) {
+    for ($i = 1; $i <= 3; $i++) {
         $this->actingAs($s['dosen'])
-            ->post(route('modules.builder.meetings.store', $s['module']));
+            ->post(route('modules.builder.meetings.store', $s['module']), [
+                'title' => "Topik Praktikum {$i}",
+            ]);
     }
 
     $meetings = ModuleMeeting::where('module_id', $s['module']->id)->orderBy('meeting_number')->get();
     expect($meetings)->toHaveCount(3)
         ->and($meetings[0]->meeting_number)->toBe(1)
+        ->and($meetings[0]->title)->toBe('Topik Praktikum 1')
         ->and($meetings[1]->meeting_number)->toBe(2)
-        ->and($meetings[2]->meeting_number)->toBe(3);
+        ->and($meetings[1]->title)->toBe('Topik Praktikum 2')
+        ->and($meetings[2]->meeting_number)->toBe(3)
+        ->and($meetings[2]->title)->toBe('Topik Praktikum 3');
 });
 
 test('dosen can update a meeting title and description', function () {

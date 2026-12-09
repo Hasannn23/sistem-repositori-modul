@@ -147,7 +147,27 @@
                 <button type="button" @click="$el.closest('[role=alert]').remove()" aria-label="Tutup notifikasi peringatan" class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] text-rose-800 hover:bg-rose-100 rounded-lg font-bold text-lg">&times;</button>
             </div>
         @endif
+        @if ($errors->any())
+            <div role="alert" class="mt-2 p-4 bg-rose-50 border border-rose-200 text-rose-900 rounded-xl text-sm flex items-start justify-between gap-3 shadow-2xs">
+                <div class="flex items-start gap-3">
+                    <svg class="w-5 h-5 text-rose-700 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <ul class="list-disc list-inside space-y-0.5">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+                <button type="button" @click="$el.closest('[role=alert]').remove()" aria-label="Tutup notifikasi validasi" class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] text-rose-800 hover:bg-rose-100 rounded-lg font-bold text-lg">&times;</button>
+            </div>
+        @endif
     </div>
+
+    @php
+        $nextMeetingNumber = ($module->meetings->max('meeting_number') ?? 0) + 1;
+        $canAddMeeting = $nextMeetingNumber <= 16;
+    @endphp
 
     {{-- Main Workspace Canvas --}}
     <main id="kanvas-editor" class="max-w-5xl mx-auto px-4 sm:px-6 py-8">
@@ -158,20 +178,19 @@
                         Kanvas Penyusunan Modul LMS
                     </h1>
                     <p class="text-xs sm:text-sm text-stone-600 mt-1">
-                        Susun kurikulum pertemuan demi pertemuan (1 s.d. 16), lalu sisipkan materi teks, tautan video YouTube, atau berkas pendukung.
+                        Susun pertemuan (1 s.d. 16) lengkap dengan judul topik agar mudah dikenali di katalog, lalu sisipkan materi teks, video, atau berkas.
                     </p>
                 </div>
 
-                <form method="POST" action="{{ route('modules.builder.meetings.store', $module) }}">
-                    @csrf
-                    <button type="submit"
-                            class="inline-flex items-center justify-center min-h-[44px] gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-semibold text-xs sm:text-sm rounded-xl transition-colors duration-200 shadow-xs shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                        </svg>
-                        <span>Tambah Pertemuan</span>
-                    </button>
-                </form>
+                <button type="button"
+                        @click="openCreateMeetingModal()"
+                        @disabled(! $canAddMeeting)
+                        class="inline-flex items-center justify-center min-h-[44px] gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 disabled:bg-stone-300 disabled:text-stone-600 disabled:cursor-not-allowed text-white font-semibold text-xs sm:text-sm rounded-xl transition-colors duration-200 shadow-xs shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                    </svg>
+                    <span>{{ $canAddMeeting ? 'Tambah Pertemuan' : 'Batas 16 Pertemuan' }}</span>
+                </button>
             </div>
         </div>
 
@@ -184,18 +203,16 @@
                 </div>
                 <h2 class="text-base font-bold text-stone-900">Belum Ada Pertemuan yang Dibuat</h2>
                 <p class="text-xs sm:text-sm text-stone-600 max-w-md mx-auto mt-1 mb-6">
-                    Mulailah dengan menambahkan Pertemuan 1 untuk menyusun rangkaian materi kuliah dan praktikum.
+                    Mulailah dengan menambahkan Pertemuan 1 beserta judul topiknya agar struktur praktikum terbaca jelas di katalog.
                 </p>
-                <form method="POST" action="{{ route('modules.builder.meetings.store', $module) }}">
-                    @csrf
-                    <button type="submit"
-                            class="inline-flex items-center justify-center min-h-[44px] gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-semibold text-xs sm:text-sm rounded-xl transition-colors duration-200 shadow-xs">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                        </svg>
-                        <span>Buat Pertemuan Pertama</span>
-                    </button>
-                </form>
+                <button type="button"
+                        @click="openCreateMeetingModal()"
+                        class="inline-flex items-center justify-center min-h-[44px] gap-2 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-semibold text-xs sm:text-sm rounded-xl transition-colors duration-200 shadow-xs">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                    </svg>
+                    <span>Buat Pertemuan Pertama</span>
+                </button>
             </div>
         @else
             <div class="space-y-4">
@@ -204,14 +221,22 @@
                          x-data="{ isOpen: true }">
 
                         <div class="px-5 py-4 bg-[#F4F1EA]/80 border-b border-[#E6E2D8] flex flex-wrap items-center justify-between gap-3">
+                            @php
+                                $isDistinctMeetingTitle = strtolower(trim((string) $meeting->title)) !== ('pertemuan ' . $meeting->meeting_number);
+                            @endphp
                             <button type="button"
                                     @click="isOpen = !isOpen"
                                     :aria-expanded="isOpen ? 'true' : 'false'"
                                     class="flex items-center gap-3 min-h-[44px] min-w-0 flex-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
-                                <span class="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold shrink-0 font-mono">
-                                    {{ $meeting->meeting_number }}
+                                <span class="inline-flex items-center justify-center px-2.5 h-8 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-bold shrink-0 font-mono">
+                                    P{{ $meeting->meeting_number }}
                                 </span>
                                 <div class="min-w-0">
+                                    @if ($isDistinctMeetingTitle)
+                                        <span class="block text-xs font-semibold text-emerald-800">
+                                            Pertemuan {{ $meeting->meeting_number }}
+                                        </span>
+                                    @endif
                                     <h2 class="text-base font-bold text-stone-900 truncate">
                                         {{ $meeting->title }}
                                     </h2>
@@ -227,6 +252,17 @@
                                 <span class="text-xs text-stone-700 font-semibold px-2.5 py-1 bg-[#FDFCFA] rounded-lg border border-[#E6E2D8]">
                                     {{ $meeting->items->count() }} Materi
                                 </span>
+
+                                <button type="button"
+                                        @click="openEditMeetingModal({{ $meeting->id }}, {{ $meeting->meeting_number }}, {{ Js::from($meeting->title) }})"
+                                        aria-label="Ubah judul Pertemuan {{ $meeting->meeting_number }}"
+                                        title="Ubah Judul Pertemuan"
+                                        class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] gap-1.5 px-2.5 py-2 text-stone-700 bg-[#FDFCFA] hover:bg-emerald-50 hover:text-emerald-800 border border-[#D8D2C5] rounded-xl text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                    </svg>
+                                    <span class="hidden sm:inline">Ubah Judul</span>
+                                </button>
 
                                 <div class="relative" x-data="{ open: false }" @keydown.escape.window="open = false">
                                     <button type="button"
@@ -249,7 +285,7 @@
                                          class="absolute right-0 mt-1.5 w-56 bg-[#FDFCFA] rounded-xl border border-[#E6E2D8] shadow-md py-1.5 z-20">
 
                                         <button type="button"
-                                                @click="openAddItemModal({{ $meeting->id }}, '{{ addslashes($meeting->title) }}', 'text'); open = false;"
+                                                @click="openAddItemModal({{ $meeting->id }}, {{ Js::from('Pertemuan ' . $meeting->meeting_number . ': ' . $meeting->title) }}, 'text'); open = false;"
                                                 class="w-full min-h-[44px] text-left px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-emerald-50 hover:text-emerald-900 flex items-center gap-2.5 transition-colors">
                                             <span class="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
                                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -260,7 +296,7 @@
                                         </button>
 
                                         <button type="button"
-                                                @click="openAddItemModal({{ $meeting->id }}, '{{ addslashes($meeting->title) }}', 'video_link'); open = false;"
+                                                @click="openAddItemModal({{ $meeting->id }}, {{ Js::from('Pertemuan ' . $meeting->meeting_number . ': ' . $meeting->title) }}, 'video_link'); open = false;"
                                                 class="w-full min-h-[44px] text-left px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-amber-50 hover:text-amber-900 flex items-center gap-2.5 transition-colors">
                                             <span class="w-6 h-6 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
                                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -272,7 +308,7 @@
                                         </button>
 
                                         <button type="button"
-                                                @click="openAddItemModal({{ $meeting->id }}, '{{ addslashes($meeting->title) }}', 'file'); open = false;"
+                                                @click="openAddItemModal({{ $meeting->id }}, {{ Js::from('Pertemuan ' . $meeting->meeting_number . ': ' . $meeting->title) }}, 'file'); open = false;"
                                                 class="w-full min-h-[44px] text-left px-3.5 py-2 text-xs font-semibold text-stone-800 hover:bg-[#F4F1EA] flex items-center gap-2.5 transition-colors">
                                             <span class="w-6 h-6 rounded-lg bg-[#F4F1EA] text-stone-700 border border-[#D8D2C5] flex items-center justify-center shrink-0">
                                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -317,7 +353,7 @@
                                         Belum ada materi pembelajaran pada pertemuan ini.
                                     </p>
                                     <button type="button"
-                                            @click="openAddItemModal({{ $meeting->id }}, '{{ addslashes($meeting->title) }}', 'text')"
+                                            @click="openAddItemModal({{ $meeting->id }}, {{ Js::from('Pertemuan ' . $meeting->meeting_number . ': ' . $meeting->title) }}, 'text')"
                                             class="mt-2 inline-flex items-center justify-center min-h-[44px] gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:text-emerald-900 hover:bg-emerald-50 rounded-lg transition-colors">
                                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
@@ -393,6 +429,121 @@
             </div>
         @endif
     </main>
+
+    {{-- Modal: Tambah Pertemuan Baru --}}
+    <div x-show="activeModal === 'create-meeting'"
+         x-cloak
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="modal-create-meeting-title"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60">
+
+        <div class="bg-[#FDFCFA] rounded-2xl border border-[#E6E2D8] shadow-md max-w-lg w-full p-6"
+             @click.outside="activeModal = null">
+
+            <div class="flex items-center justify-between pb-4 border-b border-[#E6E2D8]">
+                <div>
+                    <h2 id="modal-create-meeting-title" class="text-lg font-bold text-stone-900">
+                        Tambah Pertemuan {{ $nextMeetingNumber }}
+                    </h2>
+                    <p class="text-xs text-stone-600 mt-0.5">
+                        Judul topik pertemuan akan tampil pada halaman katalog modul dan daftar isi LMS.
+                    </p>
+                </div>
+                <button type="button" @click="activeModal = null" aria-label="Tutup jendela tambah pertemuan"
+                        class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] text-stone-600 hover:text-stone-900 hover:bg-[#F4F1EA] rounded-xl text-xl font-bold">
+                    &times;
+                </button>
+            </div>
+
+            <form method="POST" action="{{ route('modules.builder.meetings.store', $module) }}" class="pt-5 space-y-4">
+                @csrf
+                <input type="hidden" name="_meeting_form" value="create">
+
+                <div>
+                    <label for="create-meeting-title" class="block text-xs font-semibold text-stone-700 mb-1.5">
+                        Judul Pertemuan {{ $nextMeetingNumber }} <span class="text-rose-700">*</span>
+                    </label>
+                    <input id="create-meeting-title"
+                           type="text"
+                           name="title"
+                           value="{{ old('_meeting_form') === 'create' ? old('title') : '' }}"
+                           required
+                           maxlength="255"
+                           placeholder="Contoh: Pengenalan HTML, CSS, dan Struktur Web"
+                           class="w-full min-h-[44px] text-sm rounded-xl border-[#D8D2C5] bg-[#FDFCFA] text-stone-900 focus:border-emerald-700 focus:ring-emerald-700 py-2.5 px-3.5 placeholder:text-stone-600">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="activeModal = null"
+                            class="inline-flex items-center justify-center min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold text-stone-700 hover:bg-[#F4F1EA] rounded-xl transition-colors">
+                        Batal
+                    </button>
+                    <button type="submit"
+                            class="inline-flex items-center justify-center min-h-[44px] px-5 py-2 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs transition-colors">
+                        Simpan Pertemuan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    {{-- Modal: Ubah Judul Pertemuan --}}
+    <div x-show="activeModal === 'edit-meeting'"
+         x-cloak
+         role="dialog"
+         aria-modal="true"
+         aria-labelledby="modal-edit-meeting-title"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60">
+
+        <div class="bg-[#FDFCFA] rounded-2xl border border-[#E6E2D8] shadow-md max-w-lg w-full p-6"
+             @click.outside="activeModal = null">
+
+            <div class="flex items-center justify-between pb-4 border-b border-[#E6E2D8]">
+                <div>
+                    <h2 id="modal-edit-meeting-title" class="text-lg font-bold text-stone-900" x-text="'Ubah Judul Pertemuan ' + editMeetingNumber"></h2>
+                    <p class="text-xs text-stone-600 mt-0.5">
+                        Perbarui judul topik pertemuan ini.
+                    </p>
+                </div>
+                <button type="button" @click="activeModal = null" aria-label="Tutup jendela ubah judul pertemuan"
+                        class="inline-flex items-center justify-center min-w-[44px] min-h-[44px] text-stone-600 hover:text-stone-900 hover:bg-[#F4F1EA] rounded-xl text-xl font-bold">
+                    &times;
+                </button>
+            </div>
+
+            <form method="POST" :action="editMeetingFormUrl" class="pt-5 space-y-4">
+                @csrf
+                @method('PUT')
+                <input type="hidden" name="_meeting_form" value="edit">
+
+                <div>
+                    <label for="edit-meeting-title" class="block text-xs font-semibold text-stone-700 mb-1.5">
+                        Judul Pertemuan <span class="text-rose-700">*</span>
+                    </label>
+                    <input id="edit-meeting-title"
+                           type="text"
+                           name="title"
+                           x-model="editMeetingTitle"
+                           required
+                           maxlength="255"
+                           placeholder="Contoh: Pengenalan HTML, CSS, dan Struktur Web"
+                           class="w-full min-h-[44px] text-sm rounded-xl border-[#D8D2C5] bg-[#FDFCFA] text-stone-900 focus:border-emerald-700 focus:ring-emerald-700 py-2.5 px-3.5 placeholder:text-stone-600">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="activeModal = null"
+                            class="inline-flex items-center justify-center min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold text-stone-700 hover:bg-[#F4F1EA] rounded-xl transition-colors">
+                        Batal
+                    </button>
+                    <button type="submit"
+                            class="inline-flex items-center justify-center min-h-[44px] px-5 py-2 bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs transition-colors">
+                        Simpan Perubahan
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     {{-- Modal: Tambah Materi Pembelajaran --}}
     <div x-show="activeModal === 'add-item'"
@@ -607,14 +758,36 @@
                 moduleTitle: config.initialTitle,
                 saveStatus: 'Draft Tersimpan',
                 isSaving: false,
-                activeModal: null,
+                activeModal: @js($errors->any() && old('_meeting_form') === 'create' ? 'create-meeting' : null),
                 targetMeetingId: null,
                 targetMeetingTitle: '',
                 activeTab: 'text',
                 addItemFormUrl: '',
+                editMeetingNumber: 1,
+                editMeetingTitle: '',
+                editMeetingFormUrl: '',
 
                 openModal(name) {
                     this.activeModal = name;
+                },
+
+                openCreateMeetingModal() {
+                    this.activeModal = 'create-meeting';
+                    this.$nextTick(() => {
+                        const el = document.getElementById('create-meeting-title');
+                        if (el) el.focus();
+                    });
+                },
+
+                openEditMeetingModal(meetingId, meetingNumber, title) {
+                    this.editMeetingNumber = meetingNumber;
+                    this.editMeetingTitle = title;
+                    this.editMeetingFormUrl = '/builder/meetings/' + meetingId;
+                    this.activeModal = 'edit-meeting';
+                    this.$nextTick(() => {
+                        const el = document.getElementById('edit-meeting-title');
+                        if (el) el.focus();
+                    });
                 },
 
                 openAddItemModal(meetingId, title, initialTab = 'text') {

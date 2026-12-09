@@ -46,16 +46,12 @@ class ModuleController extends Controller
      */
     protected function resolveModuleDepartmentId(Module $module): ?int
     {
-        return $module->course?->department_id
-            ?? $module->sayembara?->department_id
-            ?? $module->courseClass?->course?->department_id
-            ?? $module->courseClass?->dosen?->department_id
-            ?? $module->author?->department_id;
+        return $module->resolvedDepartmentId();
     }
 
     /**
      * SEC-01 & FLOW-01: Check whether the authenticated user may view/read this module.
-     * Students MUST be enrolled in a matching class via referral code before reading any approved module.
+     * Students MUST belong to the same department AND be enrolled in a matching class via referral code.
      */
     protected function authorizeReadAccess(Module $module, ?User $user): void
     {
@@ -64,6 +60,10 @@ class ModuleController extends Controller
         }
 
         if ($user->role === 'mahasiswa') {
+            if (! $user->belongsToDepartment($this->resolveModuleDepartmentId($module))) {
+                abort(403, 'Akses ditolak. Modul ini hanya dapat diakses oleh mahasiswa pada jurusan / program studi terkait.');
+            }
+
             if ($user->isEnrolledForModule($module)) {
                 return;
             }
@@ -79,7 +79,7 @@ class ModuleController extends Controller
             return;
         }
 
-        if ($user->role === 'kajur') {
+        if ($user->role === 'kajur' && $module->status !== 'draft') {
             $moduleDeptId = $this->resolveModuleDepartmentId($module);
             if ($user->department_id && $moduleDeptId && $moduleDeptId === $user->department_id) {
                 return;

@@ -99,6 +99,10 @@ class KajurModuleController extends Controller
     {
         $this->authorizeKajurForModule($module);
 
+        if ($module->status === 'draft') {
+            abort(403, 'Modul masih berstatus draf pribadi dosen dan belum diajukan untuk ditinjau.');
+        }
+
         $module->sayembara?->syncExpirationStatus();
 
         $module->load([

@@ -30,12 +30,12 @@ class CourseClassController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        $courses = Course::query()
-            ->when($user->department_id, function ($q) use ($user) {
-                $q->where('department_id', $user->department_id);
-            })
-            ->orderBy('name')
-            ->get();
+        // FLOW-01: Fail-closed when lecturer has no department assigned
+        $courses = $user->department_id
+            ? Course::where('department_id', $user->department_id)
+                ->orderBy('name')
+                ->get()
+            : collect();
 
         $totalStudents = CourseClass::where('dosen_id', $user->id)
             ->withCount('students')
@@ -81,8 +81,12 @@ class CourseClassController extends Controller
             'name.max' => 'Nama ruang kelas maksimal 255 karakter.',
         ]);
 
-        // SEC-01 & FLOW-01: Verify selected course belongs to the lecturer's department
-        if (! empty($validated['course_id']) && $user->department_id) {
+        // SEC-01 & FLOW-01: Strictly verify selected course belongs to the lecturer's department (fail-closed)
+        if (! empty($validated['course_id'])) {
+            if (! $user->department_id) {
+                abort(403, 'Akun dosen Anda belum terhubung dengan jurusan / program studi.');
+            }
+
             $course = Course::findOrFail($validated['course_id']);
             if ($course->department_id !== $user->department_id) {
                 abort(403, 'Anda hanya dapat membuat kelas untuk mata kuliah di program studi Anda.');

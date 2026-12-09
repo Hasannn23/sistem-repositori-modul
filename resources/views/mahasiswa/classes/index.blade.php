@@ -121,7 +121,7 @@
                             </button>
                         </div>
                         <p class="mt-2.5 text-xs text-stone-600">
-                            Kode gabung kelas terdiri dari 6 karakter acak dan hanya bisa digunakan untuk mendaftar kelas bersangkutan.
+                            Kode gabung kelas terdiri dari 6 karakter acak dan hanya berlaku untuk ruang kelas pada jurusan / program studi Anda.
                         </p>
                     </form>
                 </div>

@@ -160,7 +160,7 @@ Route::get('/katalog/modul/{module}', function (Module $module) {
 })->name('katalog.module');
 
 Route::get('/katalog/kelas/{courseClass}', function (CourseClass $courseClass, Request $request) {
-    $courseClass->load(['dosen', 'dosen.department']);
+    $courseClass->load(['course.department', 'dosen', 'dosen.department']);
     $search = $request->query('search');
 
     $modules = $courseClass->modules()

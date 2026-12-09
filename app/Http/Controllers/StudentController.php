@@ -13,7 +13,27 @@ use Illuminate\View\View;
 class StudentController extends Controller
 {
     /**
-     * Display the student overview dashboard (summary stats, quick study shortcuts, and official prodi catalog).
+     * FLOW-01: Restrict joined class listings strictly to the student's own department.
+     */
+    protected function applyStudentDepartmentScope($query, User $user)
+    {
+        if (! $user->department_id) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $departmentId = (int) $user->department_id;
+
+        return $query->where(function ($deptQuery) use ($departmentId) {
+            $deptQuery->whereHas('course', fn ($cq) => $cq->where('department_id', $departmentId))
+                ->orWhere(function ($fallback) use ($departmentId) {
+                    $fallback->whereNull('course_classes.course_id')
+                        ->whereHas('dosen', fn ($dq) => $dq->where('department_id', $departmentId));
+                });
+        });
+    }
+
+    /**
+     * Display the student overview dashboard (summary stats and enrolled classes).
      */
     public function index(): View
     {
@@ -23,7 +43,7 @@ class StudentController extends Controller
             abort(403, 'Akses terbatas untuk Mahasiswa.');
         }
 
-        $joinedClasses = $user->joinedClasses()
+        $joinedClasses = $this->applyStudentDepartmentScope($user->joinedClasses(), $user)
             ->with(['dosen.department', 'course.masterModule' => fn ($q) => $q->withCount('meetings')])
             ->latest('course_class_user.created_at')
             ->get();
@@ -57,7 +77,7 @@ class StudentController extends Controller
 
         $search = trim((string) $request->query('search', ''));
 
-        $joinedClasses = $user->joinedClasses()
+        $joinedClasses = $this->applyStudentDepartmentScope($user->joinedClasses(), $user)
             ->with(['dosen.department', 'course.masterModule' => fn ($q) => $q->withCount('meetings')])
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
@@ -77,7 +97,7 @@ class StudentController extends Controller
     }
 
     /**
-     * Join a course class using referral code.
+     * Join a course class using referral code (strictly restricted to the student's own department).
      */
     public function join(Request $request): RedirectResponse
     {
@@ -87,26 +107,45 @@ class StudentController extends Controller
             abort(403, 'Hanya Mahasiswa yang dapat bergabung ke ruang kelas.');
         }
 
-        // Validasi input referral_code (wajib)
         $validated = $request->validate([
             'referral_code' => ['required', 'string'],
         ], [
             'referral_code.required' => 'Kode referral wajib diisi.',
         ]);
 
+        if (! $user->department_id) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Akun Anda belum terhubung dengan jurusan / program studi. Silakan masuk ulang melalui Portal Akademik atau hubungi admin.');
+        }
+
         $referralCode = strtoupper(trim($validated['referral_code']));
 
-        // Cari CourseClass berdasarkan kode referral tersebut
-        $courseClass = CourseClass::where('referral_code', $referralCode)->first();
+        $courseClass = CourseClass::with(['course.department', 'dosen.department'])
+            ->where('referral_code', $referralCode)
+            ->first();
 
-        // Jika tidak ketemu, kembalikan error "Kelas tidak ditemukan"
         if (! $courseClass) {
             return redirect()->back()
                 ->withInput()
                 ->with('error', 'Kelas tidak ditemukan.');
         }
 
-        // Cek apakah user sudah bergabung
+        // FLOW-01: Strictly enforce department boundary even when the student knows the class referral code
+        $classDepartmentId = $courseClass->resolvedDepartmentId();
+        if (! $user->belongsToDepartment($classDepartmentId)) {
+            $classDepartmentName = $courseClass->course?->department?->name
+                ?? $courseClass->dosen?->department?->name;
+
+            $message = $classDepartmentName
+                ? 'Akses ditolak. Kelas ini khusus untuk mahasiswa jurusan '.$classDepartmentName.'.'
+                : 'Akses ditolak. Kelas ini bukan milik jurusan / program studi Anda.';
+
+            return redirect()->back()
+                ->withInput()
+                ->with('error', $message);
+        }
+
         $alreadyJoined = $user->joinedClasses()
             ->where('course_classes.id', $courseClass->id)
             ->exists();
@@ -116,7 +155,6 @@ class StudentController extends Controller
                 ->with('error', 'Anda sudah bergabung di kelas '.$courseClass->name.'.');
         }
 
-        // Jika belum, gunakan attach() untuk menyimpan ke tabel pivot
         $user->joinedClasses()->attach($courseClass->id);
 
         return redirect()->route('student.classes.index')
@@ -131,7 +169,14 @@ class StudentController extends Controller
         /** @var User $user */
         $user = Auth::user();
 
-        // Mahasiswa yang bisa mengakses halaman ini HANYA yang sudah terdaftar di kelas tersebut
+        $courseClass->load(['dosen.department', 'course.department']);
+
+        if ($user->role === 'mahasiswa') {
+            if (! $user->belongsToDepartment($courseClass->resolvedDepartmentId())) {
+                abort(403, 'Akses ditolak. Anda tidak dapat mengakses kelas dari jurusan / program studi lain.');
+            }
+        }
+
         $isEnrolled = $user->joinedClasses()
             ->where('course_classes.id', $courseClass->id)
             ->exists();
@@ -139,9 +184,6 @@ class StudentController extends Controller
         if (! $isEnrolled && ! in_array($user->role, ['super_admin'])) {
             abort(403, 'Anda belum terdaftar di kelas ini.');
         }
-
-        // Load relasi dosen, course, dan department
-        $courseClass->load(['dosen.department', 'course.department']);
 
         // Logika pewarisan modul: Cari Master Modul dari mata kuliah kelas ini
         $masterModule = null;

@@ -551,19 +551,33 @@
                                 @auth
                                     @if (auth()->user()->role === 'mahasiswa')
                                         @php
-                                            $enrolledCourseIds = auth()->user()->joinedClasses()->pluck('course_id')->filter()->map(fn ($id) => (int) $id)->values()->all();
+                                            $studentDepartmentId = (int) (auth()->user()->department_id ?? 0);
+                                            $enrolledCourseIds = $studentDepartmentId > 0
+                                                ? auth()->user()->joinedClasses()
+                                                    ->whereHas('course', fn ($cq) => $cq->where('department_id', $studentDepartmentId))
+                                                    ->pluck('course_id')
+                                                    ->filter()
+                                                    ->map(fn ($id) => (int) $id)
+                                                    ->values()
+                                                    ->all()
+                                                : [];
                                         @endphp
-                                        <template x-if="selectedCourse?.has_module && {{ Js::from($enrolledCourseIds) }}.includes(Number(selectedCourse.id))">
+                                        <template x-if="selectedCourse?.has_module && Number(selectedCourse.department_id) === {{ $studentDepartmentId }} && {{ Js::from($enrolledCourseIds) }}.includes(Number(selectedCourse.id))">
                                             <a :href="selectedCourse.module.lms_url"
                                                class="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors">
                                                 Buka Isi Modul Lengkap
                                             </a>
                                         </template>
-                                        <template x-if="selectedCourse?.has_module && !{{ Js::from($enrolledCourseIds) }}.includes(Number(selectedCourse.id))">
+                                        <template x-if="selectedCourse?.has_module && Number(selectedCourse.department_id) === {{ $studentDepartmentId }} && !{{ Js::from($enrolledCourseIds) }}.includes(Number(selectedCourse.id))">
                                             <a href="{{ route('student.classes.index') }}#gabung-kelas-section"
                                                class="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors">
                                                 Gabung Kelas untuk Akses Modul
                                             </a>
+                                        </template>
+                                        <template x-if="selectedCourse?.has_module && Number(selectedCourse.department_id) !== {{ $studentDepartmentId }}">
+                                            <span class="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 text-xs sm:text-sm font-semibold text-stone-700 bg-[#F4F1EA] border border-[#D8D2C5] rounded-xl cursor-not-allowed"
+                                                  x-text="'Khusus Jurusan ' + (selectedDepartment?.name || 'Lain')">
+                                            </span>
                                         </template>
                                     @else
                                         <template x-if="selectedCourse?.has_module">
@@ -641,11 +655,14 @@
                                                       :class="isMeetingOpen(meeting.id) ? 'bg-emerald-700 text-white' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'"
                                                       x-text="'P' + meeting.meeting_number"></span>
                                                 <div class="min-w-0">
-                                                    <span class="block text-xs font-semibold text-stone-600"
+                                                    <span class="block text-xs font-semibold text-emerald-800"
                                                           x-show="isDistinctMeetingTitle(meeting)"
                                                           x-text="'Pertemuan ' + meeting.meeting_number"></span>
                                                     <span class="block text-sm sm:text-base font-bold text-stone-900 leading-snug"
                                                           x-text="meeting.title"></span>
+                                                    <span class="block text-xs text-stone-600 mt-0.5 line-clamp-2"
+                                                          x-show="meeting.description"
+                                                          x-text="meeting.description"></span>
                                                 </div>
                                             </div>
 
@@ -806,7 +823,8 @@
                         (c.code || '').toLowerCase().includes(q) ||
                         (c.department_name || '').toLowerCase().includes(q) ||
                         (c.faculty_name || '').toLowerCase().includes(q) ||
-                        (c.module && (c.module.title || '').toLowerCase().includes(q))
+                        (c.module && (c.module.title || '').toLowerCase().includes(q)) ||
+                        (c.module && (c.module.meetings || []).some(m => (m.title || '').toLowerCase().includes(q)))
                     );
                 },
 

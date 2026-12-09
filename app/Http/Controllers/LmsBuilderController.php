@@ -110,24 +110,30 @@ class LmsBuilderController extends Controller
         }
 
         $validated = $request->validate([
-            'title'          => ['nullable', 'string', 'max:255'],
+            'title'          => ['required', 'string', 'max:255'],
             'description'    => ['nullable', 'string', 'max:1000'],
-            'meeting_number' => ['nullable', 'integer', 'min:1', 'max:20'],
+            'meeting_number' => ['nullable', 'integer', 'min:1', 'max:16'],
+        ], [
+            'title.required' => 'Judul pertemuan wajib diisi.',
+            'title.max'      => 'Judul pertemuan maksimal 255 karakter.',
         ]);
 
         $meetingNumber = $validated['meeting_number'] ?? $nextMeetingNumber;
-        $title = ($validated['title'] ?? null) ?: "Pertemuan {$meetingNumber}";
+        $title = trim($validated['title']);
+        $description = isset($validated['description']) && trim($validated['description']) !== ''
+            ? trim($validated['description'])
+            : null;
 
         ModuleMeeting::create([
             'module_id'      => $module->id,
             'meeting_number' => $meetingNumber,
             'title'          => $title,
-            'description'    => $validated['description'] ?? null,
+            'description'    => $description,
         ]);
 
         return redirect()
             ->route('modules.builder', $module)
-            ->with('success', "Pertemuan {$meetingNumber} berhasil ditambahkan!");
+            ->with('success', "Pertemuan {$meetingNumber}: {$title} berhasil ditambahkan.");
     }
 
     /**
@@ -140,13 +146,26 @@ class LmsBuilderController extends Controller
         $validated = $request->validate([
             'title'       => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'title.required' => 'Judul pertemuan wajib diisi.',
+            'title.max'      => 'Judul pertemuan maksimal 255 karakter.',
         ]);
 
-        $meeting->update($validated);
+        $updateData = [
+            'title' => trim($validated['title']),
+        ];
+
+        if ($request->has('description')) {
+            $updateData['description'] = isset($validated['description']) && trim($validated['description']) !== ''
+                ? trim($validated['description'])
+                : null;
+        }
+
+        $meeting->update($updateData);
 
         return redirect()
             ->route('modules.builder', $meeting->module_id)
-            ->with('success', "Informasi {$meeting->title} berhasil diperbarui!");
+            ->with('success', "Pertemuan {$meeting->meeting_number}: {$meeting->title} berhasil diperbarui.");
     }
 
     /**
@@ -287,6 +306,16 @@ class LmsBuilderController extends Controller
 
         if ($module->meetings()->count() === 0) {
             return redirect()->back()->with('error', 'Modul minimal harus memiliki 1 pertemuan sebelum diajukan ke Kajur.');
+        }
+
+        $hasUntitledMeeting = $module->meetings()
+            ->where(function ($query) {
+                $query->whereNull('title')->orWhere('title', '');
+            })
+            ->exists();
+
+        if ($hasUntitledMeeting) {
+            return redirect()->back()->with('error', 'Setiap pertemuan wajib memiliki judul sebelum modul diajukan ke Kajur.');
         }
 
         $module->is_locked = true;

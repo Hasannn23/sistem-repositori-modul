@@ -70,16 +70,13 @@
                     {{-- Judul Sayembara (Terisi Otomatis dari Mata Kuliah, Opsional Diedit) --}}
                     <div>
                         <label for="title" class="block text-sm font-semibold text-stone-700 mb-1.5">
-                            Judul Sayembara <span class="text-xs font-normal text-stone-600">(Terisi otomatis dari mata kuliah, boleh disesuaikan)</span>
+                            Judul Sayembara <span class="text-xs font-normal text-stone-600">(Terisi otomatis, boleh disesuaikan)</span>
                         </label>
                         <input type="text" name="title" id="title"
                                x-model="title"
                                @input="titleManuallyEdited = true"
                                placeholder="Otomatis mengikuti mata kuliah yang dipilih..."
                                class="w-full min-h-[44px] rounded-xl border-[#D8D2C5] shadow-2xs focus:border-emerald-700 focus:ring-emerald-700 text-sm py-2.5 px-3.5 placeholder:text-stone-600 @error('title') border-rose-400 @enderror" />
-                        <p class="text-xs text-stone-600 mt-1">
-                            Berguna untuk membedakan periode semester atau pembaruan kurikulum mata kuliah yang sama.
-                        </p>
                         @error('title')
                             <p class="text-xs text-rose-700 mt-1.5">{{ $message }}</p>
                         @enderror
@@ -93,7 +90,7 @@
                                     Panduan Pembuatan Modul (Rancangan Studi / Poin Materi) <span class="text-rose-600">*</span>
                                 </p>
                                 <p class="text-xs text-stone-600 mt-0.5">
-                                    Pilih metode penyampaian panduan untuk dosen penyusun: ketik langsung, unggah dokumen RPS/panduan, atau keduanya.
+                                    Pilih metode penyampaian panduan untuk dosen penyusun.
                                 </p>
                             </div>
                         </div>
@@ -144,9 +141,6 @@
                                    accept=".pdf,.doc,.docx,image/*"
                                    :required="guideMode === 'file'"
                                    class="w-full min-h-[44px] text-sm text-stone-600 bg-[#FDFCFA] file:mr-4 file:py-2.5 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-emerald-50 file:text-emerald-800 hover:file:bg-emerald-100 cursor-pointer border border-[#D8D2C5] rounded-xl" />
-                            <p class="text-xs text-stone-600 mt-1.5">
-                                Berkas panduan akan langsung tersedia untuk diunduh oleh dosen peserta sayembara di jurusan Anda.
-                            </p>
                             @error('brochure')
                                 <p class="text-xs text-rose-700 mt-1.5">{{ $message }}</p>
                             @enderror
